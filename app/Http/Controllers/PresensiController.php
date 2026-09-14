@@ -1,0 +1,934 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\HariLibur;
+use App\Models\Izin;
+use App\Models\Karyawan;
+use App\Models\Pengaturan;
+use App\Models\Presensi;
+use App\Models\Shift;
+use App\Services\PresensiService;
+use App\Support\LiburMendadak;
+use App\Support\Toast;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\View\View;
+
+// Digunakan untuk mengelola presensi masuk/pulang karyawan, riwayat presensi, detail presensi, dan koreksi manual presensi oleh admin.
+class PresensiController extends Controller
+{
+    // Digunakan untuk menyuntikkan PresensiService sebagai tempat seluruh aturan bisnis presensi dijalankan.
+    public function __construct(private PresensiService $presensiService)
+    {
+    }
+
+    // Menampilkan halaman Presensi milik karyawan yang sedang login: status hari ini beserta tombol Presensi Masuk/Pulang.
+    public function index(): View
+    {
+        $karyawan = $this->currentKaryawan();
+        $presensi = $this->presensiService->presensiHariIni($karyawan);
+
+        return view('presensi.presensi-saya', [
+            'karyawan' => $karyawan,
+            'presensi' => $presensi,
+            'bisaMasuk' => $this->presensiService->bisaPresensiMasuk($karyawan, $presensi),
+            'bisaPulang' => $this->presensiService->bisaPresensiPulang($karyawan, $presensi),
+            'sudahMasuk' => $this->presensiService->sudahMasuk($presensi),
+            'sudahPulang' => $this->presensiService->sudahPulang($presensi),
+            'statusSudahDitentukan' => $this->presensiService->statusSudahDitentukan($presensi, $karyawan),
+            'sedangLiburAtauIzin' => $this->presensiService->sedangLiburAtauIzinDisetujui($karyawan),
+            'pesanLiburAtauIzin' => $this->presensiService->pesanLiburAtauIzin($karyawan),
+            'sedangDalamIzinJam' => $this->presensiService->sedangDalamIzinJamDisetujui($karyawan, $presensi),
+            'sedangDalamLembur' => $this->presensiService->sedangDalamLemburDisetujui($karyawan, $presensi),
+            // Dipakai pada pesan penantian tombol Presensi Pulang (saat sudah presensi masuk namun jendela buffer_akhir
+            // belum tercapai), agar pesannya menyesuaikan apakah karyawan sedang menyetujui lembur atau ajuan sakit/izin
+            // yang berakhir bersamaan dengan jam pulang shift, alih-alih selalu memakai jam pulang shift biasa.
+            'izinJamSampaiAkhirShiftDisetujui' => $this->presensiService->izinJamSampaiAkhirShiftDisetujui($karyawan, $presensi),
+            'lemburDisetujuiHariIni' => $this->presensiService->lemburDisetujui($karyawan),
+            'shiftSudahLewat' => $this->presensiService->shiftSudahLewat($karyawan),
+            // Shift efektif (snapshot shift saat presensi masuk terjadi, bila sudah ada; jika belum, shift karyawan saat ini)
+            // dipakai pada pesan penantian agar nilai buffer_akhir yang ditampilkan konsisten dengan jendela presensi pulang
+            // yang sesungguhnya berlaku (lihat perbaikan D10 pada laporan pengujian).
+            'shiftEfektif' => $this->presensiService->shiftEfektifUntuk($karyawan, $presensi),
+            'pengaturan' => Pengaturan::aktif(),
+            // Menghitung status tampilan efektif (bukan kolom status mentah) untuk badge "Status Hari Ini", agar konsisten dengan Riwayat Presensi dan Rekap Bulanan.
+            // Apabila belum ada baris presensi sama sekali, dihitung status "pratinjau" (statusLiveBelumPresensi)
+            // yang menampilkan "Tidak Presensi" begitu jam masuk shift sudah terlewati, alih-alih selalu
+            // menampilkan label generik "Belum Presensi" (konfirmasi kondisi presensi pada laporan pengujian).
+            'statusTampilan' => $presensi
+                ? $this->presensiService->statusTampilan($presensi)['status']
+                : $this->presensiService->statusLiveBelumPresensi($karyawan, $presensi),
+            // Dipakai untuk menampilkan badge kedua "Sebagian Hari" berdampingan dengan badge "Status Hari Ini"
+            // di atas, apabila karyawan punya ajuan Izin/Sakit durasi "Jam" yang disetujui untuk hari ini -
+            // konsisten dengan badge yang sama pada halaman Riwayat/Detail Presensi (lihat konfirmasi kondisi
+            // presensi pada laporan pengujian).
+            'izinJamHariIni' => $this->presensiService->izinJamDisetujuiUntukTanggal(
+                $karyawan,
+                $presensi?->tanggal ?? $this->presensiService->tanggalAcuan($karyawan->shift, Carbon::now())
+            ),
+        ]);
+    }
+
+    // Menangani proses presensi masuk karyawan, meliputi validasi status hari ini, jendela waktu presensi, lokasi/foto, dan penyimpanan data.
+    public function masuk(Request $request): RedirectResponse
+    {
+        $karyawan = $this->currentKaryawan();
+        $presensi = $this->presensiService->presensiHariIni($karyawan);
+
+        // Menangani kondisi ketika karyawan sudah melakukan presensi masuk hari ini.
+        if ($this->presensiService->sudahMasuk($presensi)) {
+            Toast::error('Anda sudah melakukan presensi masuk hari ini.');
+
+            return back();
+        }
+
+        // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti/Alpha).
+        if ($this->presensiService->statusSudahDitentukan($presensi, $karyawan)) {
+            Toast::error("Anda tidak dapat presensi masuk karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika ini tidak sesuai.");
+
+            return back();
+        }
+
+        // Menangani kondisi ketika hari ini adalah hari libur atau karyawan sedang dalam masa Izin/Sakit/Cuti yang disetujui.
+        if ($this->presensiService->sedangLiburAtauIzinDisetujui($karyawan)) {
+            Toast::error($this->presensiService->pesanLiburAtauIzin($karyawan));
+
+            return back();
+        }
+
+        // Menangani kondisi ketika belum waktunya atau sudah lewat waktunya untuk presensi masuk.
+        if (! $this->presensiService->bisaPresensiMasuk($karyawan, $presensi)) {
+            Toast::error($this->presensiService->shiftSudahLewat($karyawan)
+                ? 'Jam shift Anda hari ini sudah lewat, tidak bisa presensi masuk lagi. Hubungi admin jika Anda sebenarnya masuk kerja.'
+                : 'Belum waktunya untuk presensi masuk.');
+
+            return back();
+        }
+
+        // Memastikan lokasi (jika radius diaktifkan) dan foto (jika foto selfie diaktifkan) memenuhi syarat sebelum presensi disimpan.
+        ['lat' => $lat, 'lon' => $lon, 'error' => $error] = $this->validasiLokasiFoto($request);
+        if ($error) {
+            Toast::error($error);
+
+            return back();
+        }
+
+        // Menyimpan foto presensi masuk ke storage apabila diunggah.
+        $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/masuk', 'public') : null;
+
+        // Menyimpan data presensi masuk, dengan penanganan kegagalan akibat dua permintaan presensi yang terkirim hampir bersamaan (bentrok pada constraint unik karyawan-tanggal).
+        try {
+            $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon);
+        } catch (\Illuminate\Database\QueryException $e) {
+            Toast::error('Presensi masuk gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
+
+            return back();
+        }
+
+        // Menampilkan pesan sukses, disertai informasi menit keterlambatan apabila statusnya Terlambat.
+        Toast::success($presensi->status === 'Terlambat'
+            ? "Presensi masuk tercatat. Anda terlambat {$presensi->menit_terlambat} menit."
+            : 'Presensi masuk berhasil dicatat.');
+
+        return back();
+    }
+
+    // Menangani proses presensi pulang karyawan, meliputi validasi status hari ini, jendela waktu presensi, lokasi/foto, dan penyimpanan data.
+    public function pulang(Request $request): RedirectResponse
+    {
+        $karyawan = $this->currentKaryawan();
+        $presensi = $this->presensiService->presensiHariIni($karyawan);
+
+        // Menangani kondisi ketika karyawan sudah melakukan presensi pulang hari ini.
+        if ($this->presensiService->sudahPulang($presensi)) {
+            Toast::error('Anda sudah melakukan presensi pulang hari ini.');
+
+            return back();
+        }
+
+        // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti/Alpha).
+        if ($this->presensiService->statusSudahDitentukan($presensi, $karyawan)) {
+            Toast::error("Anda tidak dapat presensi pulang karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika ini tidak sesuai.");
+
+            return back();
+        }
+
+        // Menangani kondisi ketika hari ini adalah hari libur atau karyawan sedang dalam masa Izin/Sakit/Cuti yang disetujui.
+        if ($this->presensiService->sedangLiburAtauIzinDisetujui($karyawan)) {
+            Toast::error($this->presensiService->pesanLiburAtauIzin($karyawan));
+
+            return back();
+        }
+
+        // Menangani kondisi ketika belum waktunya untuk presensi pulang.
+        if (! $this->presensiService->bisaPresensiPulang($karyawan, $presensi)) {
+            Toast::error('Belum waktunya untuk presensi pulang.');
+
+            return back();
+        }
+
+        // Memastikan lokasi (jika radius diaktifkan) dan foto (jika foto selfie diaktifkan) memenuhi syarat sebelum presensi disimpan.
+        ['lat' => $lat, 'lon' => $lon, 'error' => $error] = $this->validasiLokasiFoto($request);
+        if ($error) {
+            Toast::error($error);
+
+            return back();
+        }
+
+        // Menyimpan foto presensi pulang ke storage apabila diunggah.
+        $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/pulang', 'public') : null;
+
+        // Menyimpan data presensi pulang, dengan penanganan kegagalan akibat dua permintaan presensi yang terkirim hampir bersamaan.
+        try {
+            $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon);
+        } catch (\Illuminate\Database\QueryException $e) {
+            Toast::error('Presensi pulang gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
+
+            return back();
+        }
+
+        // Menampilkan pesan sukses, disertai peringatan khusus apabila karyawan presensi pulang tanpa pernah presensi masuk sebelumnya.
+        Toast::success($presensiTerbaru->jam_masuk === null
+            ? 'Presensi pulang dicatat. Namun perlu diketahui, Anda belum tercatat presensi masuk hari ini - hubungi admin jika ini tidak sesuai.'
+            : 'Presensi pulang berhasil dicatat.');
+
+        return back();
+    }
+
+    // Memvalidasi kelengkapan foto selfie dan lokasi GPS sesuai Pengaturan Presensi yang aktif, dipakai bersama oleh proses presensi masuk dan pulang; mengembalikan koordinat yang akan disimpan beserta pesan error jika ada.
+    private function validasiLokasiFoto(Request $request): array
+    {
+        $pengaturan = Pengaturan::aktif();
+
+        // Memastikan foto selfie diunggah apabila fitur foto selfie diaktifkan pada Pengaturan.
+        if ($pengaturan->gunakan_foto_selfie) {
+            $request->validate(['foto' => ['required', 'image', 'max:5120']]);
+        }
+
+        $lat = null;
+        $lon = null;
+
+        // Memastikan koordinat lokasi terkirim dan berada dalam radius yang dikonfigurasi apabila fitur radius lokasi diaktifkan.
+        if ($pengaturan->gunakan_radius_lokasi) {
+            $request->validate([
+                'latitude' => ['required', 'numeric', 'between:-90,90'],
+                'longitude' => ['required', 'numeric', 'between:-180,180'],
+            ], [
+                'latitude.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu coba lagi.',
+                'longitude.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu coba lagi.',
+            ]);
+
+            $lat = (float) $request->latitude;
+            $lon = (float) $request->longitude;
+
+            // Menangani kondisi ketika koordinat yang dikirim berada di luar radius presensi yang ditetapkan.
+            if (! $pengaturan->dalamRadius($lat, $lon)) {
+                $jarak = round($pengaturan->jarakDariLokasi($lat, $lon));
+
+                return ['lat' => $lat, 'lon' => $lon, 'error' => "Anda berada di luar radius presensi (jarak sekitar {$jarak} meter dari lokasi yang ditetapkan)."];
+            }
+        }
+
+        return ['lat' => $lat, 'lon' => $lon, 'error' => null];
+    }
+
+    // Menampilkan halaman Riwayat Presensi: admin melihat seluruh karyawan (dapat difilter), karyawan hanya melihat riwayat presensinya sendiri, dengan dukungan pencarian, pengurutan, dan pagination.
+    public function riwayat(Request $request): View
+    {
+        $role = session('auth_user')['role'];
+
+        // Menentukan kolom dan arah pengurutan berdasarkan input pengguna, dengan nilai default tanggal menurun.
+        $sortAllowed = ['tanggal', 'shift', 'jam_masuk', 'jam_pulang', 'status'];
+        $sort = in_array($request->input('sort'), $sortAllowed, true) ? $request->input('sort') : 'tanggal';
+        $dir = $request->input('dir') === 'asc' ? 'asc' : 'desc';
+
+        // Menentukan apakah filter dropdown Status yang dipilih adalah "Libur": nilai ini bukan status mentah
+        // kolom 'status' pada tabel presensi (yang hanya mengenal Hadir/Terlambat/Izin/Sakit/Cuti/Alpha), melainkan
+        // status HASIL OVERRIDE Libur Mendadak (lihat statusTampilanEfektif()) - karena itu filter ini ditangani
+        // khusus di bawah, alih-alih langsung dijadikan klausa where('status', ...) seperti status lainnya.
+        $statusFilter = $request->filled('status') ? $request->input('status') : null;
+        $filterLibur = $statusFilter === 'Libur';
+
+        // Mengambil data presensi beserta relasi karyawan dan shift, disaring berdasarkan rentang tanggal dan status jika diisi.
+        // Untuk filter "Libur", disaring dulu ke status mentah Izin/Sakit/Cuti (satu-satunya status yang bisa terkena override Libur Mendadak), baru dipersempit lebih lanjut ke bawah setelah status efektifnya dihitung.
+        $query = Presensi::with(['karyawan.user', 'shift'])
+            ->when($request->filled('dari'), fn ($q) => $q->whereDate('tanggal', '>=', $request->dari))
+            ->when($request->filled('sampai'), fn ($q) => $q->whereDate('tanggal', '<=', $request->sampai))
+            ->when($statusFilter && ! $filterLibur, fn ($q) => $q->where('status', $statusFilter))
+            ->when($filterLibur, fn ($q) => $q->whereIn('status', ['Izin', 'Sakit', 'Cuti']));
+
+        // Menentukan cara pengurutan berdasarkan kolom yang dipilih: kolom "shift" diurutkan lewat subquery karena namanya berasal dari tabel relasi, kolom lain diurutkan langsung.
+        if ($sort === 'shift') {
+            $query->orderBy(
+                Shift::select('nama_shift')->whereColumn('shift.id_shift', 'presensi.id_shift'),
+                $dir
+            );
+        } else {
+            $query->orderBy($sort, $dir);
+        }
+        // Menambahkan pengurutan tanggal menurun sebagai kriteria kedua ketika pengurutan utama bukan berdasarkan tanggal.
+        if ($sort !== 'tanggal') {
+            $query->orderByDesc('tanggal');
+        }
+        // Menambahkan pengurutan id_presensi menurun sebagai penentu akhir agar urutan selalu deterministik.
+        $query->orderByDesc('id_presensi');
+
+        // Membatasi hasil hanya untuk presensi milik karyawan yang sedang login, apabila bukan admin.
+        if ($role !== 'admin') {
+            $query->where('id_karyawan', $this->currentKaryawan()->id_karyawan);
+        }
+
+        // Menentukan label tampilan alternatif untuk status Alpha pada hasil pencarian.
+        $statusLabel = ['Alpha' => 'Tidak Presensi'];
+        $term = $request->filled('q') ? trim((string) $request->q) : null;
+
+        // Menyiapkan cache lookup Libur Mendadak per karyawan yang muncul pada halaman/kandidat ini (bukan per baris
+        // presensi), agar tidak melakukan query berulang HariLibur/Izin untuk karyawan yang sama - dipakai untuk
+        // menyamakan status Izin/Sakit/Cuti sehari penuh yang kini bertepatan dengan Hari Libur mendadak sebagai
+        // "Libur" pada tabel ini, agar konsisten dengan Rekap Presensi dan Detail Riwayat Presensi (lihat
+        // App\Support\LiburMendadak) - baris tsb sebelumnya masih tercatat sebagai ajuan Izin/Sakit/Cuti di sini.
+        $liburMendadakCache = [];
+
+        // Menangani kondisi ketika kata kunci pencarian "q" diisi DAN/ATAU filter status "Libur" dipilih: seluruh baris
+        // kandidat dimuat penuh, dicocokkan/disaring di PHP (status efektif "Libur" perlu dihitung dulu per baris karena
+        // bukan status mentah), lalu dipaginasi manual.
+        if (($term !== null && $term !== '') || $filterLibur) {
+            $kandidat = (clone $query)->get();
+
+            // Menghitung status tampilan efektif (termasuk override Alpha untuk baris "jaga-jaga" dan override Libur
+            // Mendadak) lebih dulu untuk setiap kandidat, dipakai untuk menyaring filter "Libur" di bawah maupun
+            // pencocokan kata kunci pada kolom Status.
+            $kandidat->each(function (Presensi $p) use (&$liburMendadakCache) {
+                $p->status_tampilan = $this->statusTampilanEfektif($p, $liburMendadakCache);
+            });
+
+            // Mem-batch-fetch pengajuan Izin/Sakit durasi "Jam" yang disetujui untuk seluruh karyawan pada kandidat
+            // pencarian dalam SATU query, alih-alih melakukan query Izin terpisah per baris di dalam filter() di
+            // bawah (N+1 query) - hanya data ini yang benar-benar dibutuhkan untuk menyusun kalimat keterangan
+            // otomatis yang dicocokkan; data lembur SENGAJA TIDAK ikut di-fetch karena tidak memengaruhi kalimat
+            // keterangan sama sekali (perbaikan performa, lihat temuan H10 pada laporan pengujian). Hanya diperlukan
+            // ketika kata kunci "q" diisi, karena kalimat keterangan otomatis hanya dipakai untuk pencocokan kata kunci.
+            $izinJamMap = ($term !== null && $term !== '')
+                ? Izin::whereIn('jenis', ['Izin', 'Sakit'])
+                    ->where('durasi', 'Jam')
+                    ->where('status', 'Disetujui')
+                    ->whereIn('id_karyawan', $kandidat->pluck('id_karyawan')->unique()->values())
+                    ->orderByDesc('id_izin')
+                    ->get()
+                    ->groupBy(fn (Izin $izin) => $izin->id_karyawan.'_'.$izin->tanggal_mulai->toDateString())
+                    ->map(fn ($grup) => $grup->first())
+                : collect();
+
+            // Menyaring baris presensi: untuk filter "Libur", hanya baris yang status efektifnya benar-benar berawalan
+            // "Libur" yang diloloskan; kata kunci "q" (jika diisi) dicocokkan ke salah satu kolom yang tampil: keterangan, status, shift, nama karyawan (khusus admin), tanggal, atau kalimat keterangan otomatis.
+            $cocok = $kandidat->filter(function (Presensi $p) use ($term, $role, $statusLabel, $izinJamMap, $filterLibur) {
+                if ($filterLibur && ! str_starts_with((string) $p->status_tampilan, 'Libur')) {
+                    return false;
+                }
+
+                if ($term === null || $term === '') {
+                    return true;
+                }
+
+                if (stripos((string) $p->keterangan, $term) !== false) {
+                    return true;
+                }
+                if (stripos($p->status, $term) !== false) {
+                    return true;
+                }
+                if (isset($statusLabel[$p->status]) && stripos($statusLabel[$p->status], $term) !== false) {
+                    return true;
+                }
+                if (stripos((string) $p->status_tampilan, $term) !== false) {
+                    return true;
+                }
+                if (stripos($p->shift->nama_shift ?? '', $term) !== false) {
+                    return true;
+                }
+                if ($role === 'admin' && stripos($p->karyawan->user->nama ?? '', $term) !== false) {
+                    return true;
+                }
+
+                // Menangani pencocokan kata kunci terhadap beberapa representasi tanggal (tanggal lengkap dan nama bulan penuh).
+                if (stripos($p->tanggal->translatedFormat('d M Y'), $term) !== false) {
+                    return true;
+                }
+                if (stripos($p->tanggal->translatedFormat('d F Y'), $term) !== false) {
+                    return true;
+                }
+
+                // Menangani pencocokan kata kunci terhadap kalimat keterangan otomatis: berlaku untuk baris
+                // Hadir/Terlambat/Alpha seperti biasa, MAUPUN baris Izin/Sakit yang sebenarnya durasi "Jam"
+                // (Sebagian Hari, ditandai dengan ada padanannya di $izinJamMap) - hanya baris Izin/Sakit/Cuti
+                // SEHARI PENUH yang dilewati di sini, konsisten dengan PresensiController::dataDetailPresensi().
+                $izinJamPrefetched = $izinJamMap->get($p->id_karyawan.'_'.$p->tanggal->toDateString());
+                $isIzinPenuhUntukPencarian = in_array($p->status, ['Izin', 'Sakit', 'Cuti'], true) && ! $izinJamPrefetched;
+
+                if (! $isIzinPenuhUntukPencarian) {
+                    $keteranganTampilan = $this->keteranganOtomatisUntukPencarian($p, $izinJamPrefetched);
+                    if ($keteranganTampilan && stripos($keteranganTampilan, $term) !== false) {
+                        return true;
+                    }
+                }
+
+                return false;
+            })->values();
+
+            $halaman = max(1, (int) $request->input('page', 1));
+            $perHalaman = 15;
+            // Menyusun hasil pencarian menjadi objek paginator manual, karena data sudah berbentuk Collection PHP, bukan lagi query builder.
+            $presensi = new \Illuminate\Pagination\LengthAwarePaginator(
+                $cocok->forPage($halaman, $perHalaman)->values(),
+                $cocok->count(),
+                $perHalaman,
+                $halaman,
+                ['path' => $request->url(), 'query' => $request->query()]
+            );
+        } else {
+            /** @var \Illuminate\Pagination\LengthAwarePaginator $presensi */
+            $presensi = $query->paginate(15);
+            $presensi = $presensi->withQueryString();
+        }
+
+        // Menghitung status tampilan efektif untuk setiap baris presensi pada halaman ini, agar konsisten dengan definisi Tidak Presensi Pulang pada Rekap Presensi.
+        // (Untuk baris yang sudah dihitung pada blok kandidat filter "Libur"/pencarian "q" di atas, pemanggilan ulang ini idempoten dan hanya mengonfirmasi nilai yang sama.)
+        $presensi->getCollection()->each(function (Presensi $p) use (&$liburMendadakCache) {
+            $p->status_tampilan = $this->statusTampilanEfektif($p, $liburMendadakCache);
+
+            // Mencari pengajuan Izin/Sakit durasi "Jam" yang disetujui untuk baris ini, baik untuk baris
+            // "jaga-jaga" dari IzinController::tandaiPresensiJam() (status Izin/Sakit sebelum karyawan sempat
+            // presensi masuk) MAUPUN baris presensi Hadir/Terlambat/Alpha yang ternyata juga punya ajuan
+            // izin/sakit sebagian hari yang disetujui pada tanggal yang sama - keduanya perlu ditampilkan
+            // BERSAMAAN (badge status utama + badge sebagian hari), bukan saling menggantikan, konsisten
+            // dengan halaman Detail Presensi (lihat konfirmasi kondisi presensi pada laporan pengujian).
+            $izinJam = $this->izinJamDisetujuiUntuk($p);
+
+            // Baris berdurasi Jam (Sebagian Hari) SELALU menampilkan status utama (Hadir/Terlambat/Alpha/dst)
+            // berdampingan dengan badge "Sebagian Hari", baik untuk baris "jaga-jaga" maupun baris presensi
+            // nyata - perbaikan bug: sebelumnya baris jaga-jaga hanya menampilkan badge "Sebagian Hari" saja
+            // tanpa status utama yang benar, tidak konsisten dengan halaman Detail Presensi.
+            $p->status_sebagian_hari = $izinJam ? "{$izinJam->jenis} Sebagian Hari" : null;
+
+            $p->izin_jam_tampilan = $izinJam;
+        });
+
+        return view('presensi.riwayat', ['presensi' => $presensi, 'role' => $role, 'sort' => $sort, 'dir' => $dir]);
+    }
+
+    // Mengambil (dengan cache per karyawan) data Izin/Cuti sehari penuh yang disetujui dan daftar Hari Libur yang
+    // berlaku untuk karyawan tsb, dipakai oleh statusTampilanEfektif() untuk mendeteksi kondisi Libur Mendadak.
+    private function muatLiburMendadak(Karyawan $karyawan, array &$cache): array
+    {
+        if (! isset($cache[$karyawan->id_karyawan])) {
+            $cache[$karyawan->id_karyawan] = [
+                'izin' => LiburMendadak::izinPenuhDisetujuiUntuk($karyawan),
+                'libur' => HariLibur::daftarUntuk($karyawan),
+            ];
+        }
+
+        return $cache[$karyawan->id_karyawan];
+    }
+
+    // Menghitung status tampilan efektif satu baris presensi, meliputi: (1) override "Alpha" untuk baris "jaga-jaga"
+    // berstatus Izin/Sakit yang jendela presensinya sudah tertutup TANPA karyawan pernah presensi masuk sama sekali,
+    // dan (2) override "Libur Mendadak" untuk baris Izin/Sakit/Cuti sehari penuh yang kini bertepatan dengan Hari
+    // Libur yang ditambahkan setelah pengajuan tsb disetujui, ditampilkan sebagai "Libur {jenis_libur}". Dipakai baik
+    // untuk penyaringan filter dropdown Status "Libur" maupun untuk badge status akhir yang ditampilkan di tabel.
+    private function statusTampilanEfektif(Presensi $p, array &$liburMendadakCache): string
+    {
+        ['status' => $statusTampilan, 'sedang_berlangsung' => $sedangBerlangsung] = $this->presensiService->statusTampilan($p);
+
+        if (in_array($p->status, ['Izin', 'Sakit'], true) && $p->jam_masuk === null && ! $sedangBerlangsung) {
+            $statusTampilan = 'Alpha';
+        }
+
+        if (in_array($statusTampilan, ['Izin', 'Sakit', 'Cuti'], true)) {
+            $cache = $this->muatLiburMendadak($p->karyawan, $liburMendadakCache);
+            $liburMendadak = LiburMendadak::overrideUntukTanggal($p->tanggal, $cache['izin'], $cache['libur']);
+            if ($liburMendadak) {
+                $statusTampilan = "Libur {$liburMendadak->jenis_libur}";
+            }
+        }
+
+        return $statusTampilan;
+    }
+
+    // Menampilkan halaman detail satu baris presensi: data jam masuk/pulang, foto, dan lokasi untuk baris Hadir/Terlambat/Alpha, atau data pengajuan izin terkait untuk baris Izin/Sakit/Cuti; admin boleh mengakses semua, karyawan hanya miliknya sendiri.
+    public function riwayatDetail(Presensi $presensi): View
+    {
+        $role = session('auth_user')['role'];
+
+        // Membatasi akses halaman detail hanya untuk admin atau karyawan pemilik baris presensi tsb.
+        if ($role !== 'admin') {
+            abort_unless($presensi->id_karyawan === $this->currentKaryawan()->id_karyawan, 403);
+        }
+
+        $presensi->load(['karyawan.user', 'karyawan.jabatan', 'shift']);
+
+        return view('presensi.riwayat-detail', array_merge(
+            ['presensi' => $presensi, 'role' => $role],
+            $this->dataDetailPresensi($presensi)
+        ));
+    }
+
+    // Menyusun seluruh data detail satu baris presensi (status efektif, keterangan otomatis, keterangan lembur, status izin sebagian hari, dan data pengajuan izin terkait), dipakai bersama oleh halaman Detail Presensi dan halaman Koreksi Presensi agar keduanya selalu konsisten.
+    // Versi ringan dari dataDetailPresensi() khusus untuk pencocokan pencarian riwayat: hanya menghitung kalimat
+    // keterangan otomatis yang benar-benar dibutuhkan untuk pencocokan kata kunci, dengan Izin durasi "Jam" yang
+    // DITERUSKAN (sudah di-batch-fetch di riwayat(), bukan query per baris) dan TANPA query data lembur (yang
+    // sama sekali tidak memengaruhi kalimat keterangan) - memperbaiki masalah N+1 query saat pencarian riwayat
+    // presensi pada dataset besar (lihat perbaikan H10 pada laporan pengujian). Hanya dipanggil untuk baris yang
+    // BUKAN Izin/Sakit/Cuti (lihat pemanggil di riwayat()), sehingga logikanya sejalan dengan cabang "! $isIzin"
+    // pada dataDetailPresensi().
+    // Menggeser target jam pulang ke jam selesai Lembur yang sudah Disetujui untuk tanggal presensi ini, apabila
+    // lebih akhir dari jam pulang shift biasa - konsisten dengan bisaPresensiPulang()/statusTampilan() di
+    // PresensiService yang sudah lebih dulu memakai jam selesai lembur sebagai acuan. TANPA penyesuaian ini,
+    // kalimat "Pulang lebih awal X menit" akan salah dihitung terhadap jam pulang shift biasa untuk karyawan
+    // yang lemburnya disetujui, padahal acuan yang benar adalah jam selesai lembur (tanpa buffer) - buffer_akhir
+    // shift hanya memengaruhi kapan TOMBOL presensi pulang aktif, bukan acuan Normal/Lebih Awal pada kalimat
+    // keterangan (perbaikan bug: konfirmasi kondisi presensi pada laporan pengujian).
+    private function jamPulangTargetEfektif(Presensi $presensi, Carbon $jamPulangTarget): Carbon
+    {
+        $jamSelesaiLembur = $this->presensiService->jamSelesaiLemburDisetujuiUntuk($presensi);
+
+        return ($jamSelesaiLembur && $jamSelesaiLembur->greaterThan($jamPulangTarget))
+            ? $jamSelesaiLembur
+            : $jamPulangTarget;
+    }
+
+    private function keteranganOtomatisUntukPencarian(Presensi $presensi, ?Izin $izinJamPrefetched): ?string
+    {
+        $jamMasukTarget = $presensi->jadwal_masuk ?? $this->presensiService->jadwal($presensi->shift, $presensi->tanggal)['jam_masuk_target'];
+        $jamPulangTarget = $presensi->jadwal_pulang ?? $this->presensiService->jadwal($presensi->shift, $presensi->tanggal)['jam_pulang_target'];
+        $jamPulangTarget = $this->jamPulangTargetEfektif($presensi, $jamPulangTarget);
+
+        ['sedang_berlangsung' => $sedangBerlangsung] = $this->presensiService->statusTampilan($presensi);
+
+        $keteranganOtomatis = $this->keteranganPresensiOtomatis($presensi, $jamMasukTarget, $jamPulangTarget, $sedangBerlangsung, $izinJamPrefetched);
+
+        return $presensi->keterangan ?: $keteranganOtomatis;
+    }
+
+    private function dataDetailPresensi(Presensi $presensi): array
+    {
+        // Status mentah kolom 'status' pada baris ini: masih bisa berupa Izin/Sakit/Cuti untuk baris "jaga-jaga"
+        // dari IzinController::tandaiPresensiJam() (karyawan belum presensi masuk sama sekali), MAUPUN untuk
+        // izin/sakit/cuti sehari penuh yang sebenarnya. Kedua kasus ini perlu dibedakan lebih lanjut di bawah
+        // sebelum menentukan layout yang dipakai - lihat $isIzinPenuh.
+        $isIzinStatus = in_array($presensi->status, ['Izin', 'Sakit', 'Cuti'], true);
+
+        // Mengambil data pengajuan Izin/Sakit/Cuti yang disetujui dan mencakup tanggal presensi ini, khusus untuk baris berstatus Izin/Sakit/Cuti.
+        $izinTerkait = $isIzinStatus
+            ? Izin::whereIn('jenis', ['Izin', 'Sakit', 'Cuti'])
+                ->where('id_karyawan', $presensi->id_karyawan)
+                ->where('status', 'Disetujui')
+                ->whereDate('tanggal_mulai', '<=', $presensi->tanggal)
+                ->whereDate('tanggal_selesai', '>=', $presensi->tanggal)
+                ->latest('id_izin')
+                ->first()
+            : null;
+
+        $keteranganOtomatis = null;
+        $keteranganLembur = null;
+        $statusTampilan = $presensi->status;
+        $sedangBerlangsung = false;
+        // Menentukan status kedua (badge tambahan berdampingan dengan status utama), diisi apabila ada pengajuan izin durasi "Jam" yang disetujui untuk tanggal presensi ini.
+        $statusSebagianHari = null;
+
+        // Menangani baris presensi berstatus Izin/Sakit/Cuti yang sebenarnya berasal dari pengajuan
+        // berdurasi "Jam" yang disetujui sebelum karyawan sempat presensi masuk (baris "jaga-jaga" dari
+        // IzinController::tandaiPresensiJam()): "Jenis Izin" ditampilkan sebagai "... Sebagian Hari" dan
+        // "Tanggal Ajuan" disertai jam pengajuannya, bukan seolah-olah izin/sakit sehari penuh seperti biasa.
+        $isIzinJamSebagianHari = false;
+        $jenisIzinTampilan = $presensi->status;
+
+        // Menandai kondisi tsb ketika $izinTerkait yang ditemukan berdurasi "Jam" (bukan "Hari"), yang
+        // hanya mungkin terjadi untuk baris Izin/Sakit karena baris Cuti selalu berdurasi "Hari".
+        if ($isIzinStatus && $izinTerkait && $izinTerkait->durasi === 'Jam') {
+            $isIzinJamSebagianHari = true;
+            $jenisIzinTampilan = "{$izinTerkait->jenis} Sebagian Hari";
+        }
+
+        // Menentukan apakah baris ini genuinely Izin/Sakit/Cuti SEHARI PENUH (durasi "Hari") - hanya baris
+        // inilah yang memakai layout khusus izin (Jenis Izin/Tanggal Ajuan/Alasan/Bukti) tanpa rincian jam
+        // masuk/pulang, karena karyawan memang tidak diwajibkan presensi sama sekali pada hari itu. Baris
+        // Izin/Sakit durasi "Jam" (Sebagian Hari) TETAP memakai layout presensi biasa di bawah, SEKALIPUN
+        // status baris ini masih "Izin"/"Sakit" karena karyawan belum sempat presensi masuk sama sekali -
+        // perbaikan bug: sebelumnya baris seperti ini tidak pernah menampilkan rincian jam masuk/pulang atau
+        // kalimat keterangan gabungan sama sekali, karena ikut tersaring ke layout izin sehari penuh.
+        $isIzinPenuh = $isIzinStatus && ! $isIzinJamSebagianHari;
+
+        // Menghitung keterangan otomatis, status tampilan, dan status izin sebagian hari, untuk baris presensi biasa maupun baris izin durasi "Jam" (Sebagian Hari).
+        if (! $isIzinPenuh) {
+            // Mengambil jadwal jam masuk/pulang target: mengutamakan salinan yang tersimpan saat presensi masuk terjadi, dengan fallback ke perhitungan langsung dari shift untuk baris lama yang belum memiliki salinan tsb.
+            $jamMasukTarget = $presensi->jadwal_masuk ?? $this->presensiService->jadwal($presensi->shift, $presensi->tanggal)['jam_masuk_target'];
+            $jamPulangTarget = $presensi->jadwal_pulang ?? $this->presensiService->jadwal($presensi->shift, $presensi->tanggal)['jam_pulang_target'];
+            $jamPulangTarget = $this->jamPulangTargetEfektif($presensi, $jamPulangTarget);
+
+            // Menghitung status tampilan efektif dan status "sedang berlangsung", menentukan apakah judul form Status pada halaman ini "Sedang Berlangsung" atau "Status Akhir".
+            ['status' => $statusTampilan, 'sedang_berlangsung' => $sedangBerlangsung] = $this->presensiService->statusTampilan($presensi);
+
+            // Menangani baris "jaga-jaga" yang jendela presensinya sudah tertutup TANPA karyawan pernah
+            // presensi masuk sama sekali: status utama ditampilkan sebagai "Alpha" (Tidak Presensi), bukan
+            // label mentah "Izin"/"Sakit" dari baris jaga-jaga tsb - perbaikan bug, konsisten dengan definisi
+            // "Tidak Presensi Masuk" pada Rekap Presensi.
+            if ($isIzinStatus && $presensi->jam_masuk === null && ! $sedangBerlangsung) {
+                $statusTampilan = 'Alpha';
+            }
+
+            // Memakai $izinTerkait yang sudah ditemukan di atas untuk baris "jaga-jaga" (belum ada query
+            // Izin kedua yang sia-sia), atau mencari ulang untuk baris presensi nyata (Hadir/Terlambat/Alpha)
+            // yang mungkin juga punya ajuan izin/sakit sebagian hari disetujui pada tanggal yang sama.
+            $izinJam = $isIzinJamSebagianHari ? $izinTerkait : $this->izinJamDisetujuiUntuk($presensi);
+            $statusSebagianHari = $izinJam ? "{$izinJam->jenis} Sebagian Hari" : null;
+
+            $keteranganOtomatis = $this->keteranganPresensiOtomatis($presensi, $jamMasukTarget, $jamPulangTarget, $sedangBerlangsung, $izinJam);
+            $keteranganLembur = $this->keteranganLemburOtomatis($presensi, $sedangBerlangsung);
+        }
+
+        // Menyusun informasi "Libur Mendadak" apabila baris ini berasal dari pengajuan Izin/Sakit/Cuti
+        // sehari penuh yang sudah Disetujui dan berpotensi terdampak, yaitu sebagian tanggal dalam
+        // rentang pengajuan tsb kini bertepatan dengan Hari Libur (lihat App\Support\LiburMendadak).
+        $infoLiburMendadak = null;
+        if ($isIzinPenuh && $izinTerkait && \App\Support\LiburMendadak::berpotensiTerdampak($izinTerkait)) {
+            $daftarLibur = \App\Models\HariLibur::daftarUntuk($presensi->karyawan);
+            $infoLiburMendadak = \App\Support\LiburMendadak::pesanUntuk($izinTerkait, $daftarLibur);
+        }
+
+        return [
+            'isIzin' => $isIzinPenuh,
+            'izinTerkait' => $izinTerkait,
+            'isIzinJamSebagianHari' => $isIzinJamSebagianHari,
+            'jenisIzinTampilan' => $jenisIzinTampilan,
+            'keteranganOtomatis' => $keteranganOtomatis,
+            // Menentukan kalimat keterangan yang sesungguhnya ditampilkan: memakai keterangan manual (hasil Koreksi Presensi) apabila pernah diisi admin, atau kalimat otomatis apabila belum pernah dikoreksi.
+            'keteranganTampilan' => $isIzinPenuh ? null : ($presensi->keterangan ?: $keteranganOtomatis),
+            'keteranganLembur' => $keteranganLembur,
+            'statusTampilan' => $statusTampilan,
+            'sedangBerlangsung' => $sedangBerlangsung,
+            'statusSebagianHari' => $statusSebagianHari,
+            'infoLiburMendadak' => $infoLiburMendadak,
+        ];
+    }
+
+    // Menampilkan halaman form Koreksi Presensi manual oleh admin untuk satu baris presensi berstatus Hadir/Terlambat/Alpha; baris Izin/Sakit/Cuti dikoreksi lewat halaman Pengajuan Izin, bukan di sini.
+    public function edit(Presensi $presensi): View
+    {
+        $presensi->load(['karyawan.user', 'karyawan.jabatan', 'shift']);
+
+        $detail = $this->dataDetailPresensi($presensi);
+
+        // Membatasi akses halaman ini hanya untuk baris presensi yang bukan Izin/Sakit/Cuti.
+        abort_if($detail['isIzin'], 403, 'Baris Izin/Sakit/Cuti tidak dikoreksi lewat halaman ini.');
+
+        return view('presensi.riwayat-edit', array_merge(
+            ['presensi' => $presensi],
+            $detail,
+            [
+                // Menentukan daftar pilihan status yang dapat dikoreksi, dengan label "Tidak Presensi" untuk nilai database 'Alpha'; Izin/Sakit/Cuti sengaja tidak disertakan karena dikoreksi lewat halaman Pengajuan Izin.
+                'statusList' => [
+                    'Hadir' => 'Hadir',
+                    'Terlambat' => 'Terlambat',
+                    'Alpha' => 'Tidak Presensi',
+                ],
+                // Menentukan apakah kolom jam masuk/pulang dikunci hanya-baca, berlaku untuk sisi yang sudah memiliki bukti foto (direkam langsung oleh karyawan lewat tombol Presensi Masuk/Pulang).
+                'masukReadonly' => (bool) $presensi->foto_masuk,
+                'pulangReadonly' => (bool) $presensi->foto_pulang,
+            ]
+        ));
+    }
+
+    // Menangani proses penyimpanan koreksi manual admin atas satu baris presensi, termasuk validasi jam masuk/pulang, penguncian kolom yang sudah memiliki bukti foto, dan penyusunan keterangan otomatis apabila tidak diisi manual.
+    public function update(Request $request, Presensi $presensi): RedirectResponse
+    {
+        // Membatasi akses koreksi hanya untuk baris presensi yang bukan Izin/Sakit/Cuti SEHARI PENUH. Memakai
+        // dataDetailPresensi() (bukan pengecekan status mentah) agar konsisten dengan edit() dan blade
+        // riwayat-detail: baris izin/sakit durasi "Jam" (Sebagian Hari) tetap boleh dikoreksi lewat sini
+        // meski status mentahnya masih "Izin"/"Sakit" (karyawan belum sempat presensi masuk sama sekali).
+        abort_if(
+            $this->dataDetailPresensi($presensi)['isIzin'],
+            403,
+            'Baris Izin/Sakit/Cuti tidak dikoreksi lewat halaman ini.'
+        );
+
+        // Memastikan data koreksi valid, termasuk status, tanggal dan jam masuk/pulang (dikirim sebagai dua input terpisah agar format 24 jam WIB konsisten), serta menit terlambat.
+        $data = $request->validate([
+            'status' => ['required', 'in:Hadir,Terlambat,Alpha'],
+            'jam_masuk_tanggal' => ['nullable', 'date', 'required_with:jam_masuk_jam'],
+            'jam_masuk_jam' => ['nullable', 'date_format:H:i', 'required_with:jam_masuk_tanggal'],
+            'jam_pulang_tanggal' => ['nullable', 'date', 'required_with:jam_pulang_jam'],
+            'jam_pulang_jam' => ['nullable', 'date_format:H:i', 'required_with:jam_pulang_tanggal'],
+            'menit_terlambat' => ['nullable', 'integer', 'min:0'],
+            'keterangan' => ['nullable', 'string'],
+        ], [
+            'jam_masuk_tanggal.required_with' => 'Tanggal jam masuk wajib diisi kalau jamnya diisi.',
+            'jam_masuk_jam.required_with' => 'Jam masuk wajib diisi kalau tanggalnya diisi.',
+            'jam_masuk_jam.date_format' => 'Format jam masuk harus HH:mm (WIB), mis. 08:30.',
+            'jam_pulang_tanggal.required_with' => 'Tanggal jam pulang wajib diisi kalau jamnya diisi.',
+            'jam_pulang_jam.required_with' => 'Jam pulang wajib diisi kalau tanggalnya diisi.',
+            'jam_pulang_jam.date_format' => 'Format jam pulang harus HH:mm (WIB), mis. 17:00.',
+        ]);
+
+        // Menentukan apakah kolom jam masuk/pulang dikunci hanya-baca di sisi server, berlaku untuk sisi yang sudah memiliki bukti foto agar tidak dapat diubah lewat manipulasi request.
+        $masukReadonly = (bool) $presensi->foto_masuk;
+        $pulangReadonly = (bool) $presensi->foto_pulang;
+
+        // Menentukan nilai jam masuk final: memakai nilai lama apabila terkunci hanya-baca, atau menggabungkan tanggal dan jam hasil input admin.
+        $jamMasuk = $masukReadonly
+            ? $presensi->jam_masuk
+            : ((($data['jam_masuk_tanggal'] ?? null) && ($data['jam_masuk_jam'] ?? null))
+                ? Carbon::parse("{$data['jam_masuk_tanggal']} {$data['jam_masuk_jam']}")
+                : null);
+        // Menentukan nilai jam pulang final: memakai nilai lama apabila terkunci hanya-baca, atau menggabungkan tanggal dan jam hasil input admin.
+        $jamPulang = $pulangReadonly
+            ? $presensi->jam_pulang
+            : ((($data['jam_pulang_tanggal'] ?? null) && ($data['jam_pulang_jam'] ?? null))
+                ? Carbon::parse("{$data['jam_pulang_tanggal']} {$data['jam_pulang_jam']}")
+                : null);
+
+        // Memastikan jam pulang tidak lebih awal dari jam masuk apabila keduanya terisi.
+        if ($jamMasuk && $jamPulang && $jamPulang->lessThan($jamMasuk)) {
+            return back()->withInput()->withErrors([
+                'jam_pulang_jam' => 'Jam pulang tidak boleh lebih awal dari jam masuk.',
+            ]);
+        }
+
+        $menitTerlambat = $data['menit_terlambat'] ?? 0;
+
+        // Menentukan kalimat keterangan final: memakai input manual admin apabila diisi, atau menghitung ulang kalimat otomatis berdasarkan data hasil koreksi.
+        $keterangan = filled($data['keterangan'] ?? null)
+            ? $data['keterangan']
+            : $this->keteranganOtomatisKoreksi($presensi, $data['status'], $jamMasuk, $jamPulang, $menitTerlambat);
+
+        // Memperbarui data presensi dengan hasil koreksi admin.
+        $presensi->update([
+            'status' => $data['status'],
+            'jam_masuk' => $jamMasuk,
+            'jam_pulang' => $jamPulang,
+            'menit_terlambat' => $menitTerlambat,
+            'keterangan' => $keterangan,
+        ]);
+
+        // Menampilkan pesan sukses setelah data berhasil dikoreksi.
+        Toast::success('Data presensi berhasil dikoreksi.');
+
+        return redirect()->route('presensi.riwayat.detail', $presensi);
+    }
+
+    // Menyusun kalimat "Keterangan Koreksi" otomatis berdasarkan status/jam/menit terlambat hasil koreksi admin, dengan menghitungnya lewat data sementara yang dilewatkan ke dataDetailPresensi() agar rumus kalimatnya tidak diduplikasi.
+    private function keteranganOtomatisKoreksi(Presensi $presensi, string $status, ?Carbon $jamMasuk, ?Carbon $jamPulang, int $menitTerlambat): string
+    {
+        $sementara = new Presensi([
+            'id_karyawan' => $presensi->id_karyawan,
+            'id_shift' => $presensi->id_shift,
+            'tanggal' => $presensi->tanggal,
+            'jam_masuk' => $jamMasuk,
+            'jam_pulang' => $jamPulang,
+            'menit_terlambat' => $menitTerlambat,
+            'status' => $status,
+            'jadwal_masuk' => $presensi->jadwal_masuk,
+            'jadwal_pulang' => $presensi->jadwal_pulang,
+        ]);
+        $sementara->setRelation('shift', $presensi->shift);
+
+        $detail = $this->dataDetailPresensi($sementara);
+
+        // Menyediakan kalimat fallback sederhana apabila status hasil koreksi adalah Izin/Sakit/Cuti, yang tidak memiliki kalimat otomatis P1-P7.
+        return $detail['keteranganOtomatis'] ?? "Status diubah menjadi {$status} lewat Koreksi Presensi.";
+    }
+
+    // Menyusun kalimat otomatis untuk kolom "Keterangan" presensi harian, berdasarkan selisih jam masuk/pulang aktual terhadap jadwal shift, digabungkan dengan kalimat izin sebagian hari jika ada.
+    private function keteranganPresensiOtomatis(Presensi $presensi, Carbon $jamMasukTarget, Carbon $jamPulangTarget, bool $sedangBerlangsung, ?Izin $izinJam = null): string
+    {
+        $bagianMasuk = $this->bagianKeteranganMasuk($presensi, $jamMasukTarget);
+
+        // Menangani kondisi ketika presensi masih berlangsung: keterangan hanya berisi bagian masuk, apa pun
+        // kondisi jam_masuk saat ini (termasuk belum presensi masuk sama sekali), karena bagian pulang belum
+        // relevan sedikit pun sampai presensi ini final - perbaikan bug: pengecekan ini DIPINDAH ke urutan
+        // paling awal (sebelum pengecekan "tidak presensi sama sekali" di bawah), karena sebelumnya baris yang
+        // masih sedang berlangsung TAPI jam_masuk-nya juga masih kosong (karyawan belum sempat presensi masuk
+        // sama sekali pada saat ini) malah salah menampilkan kalimat final generik "Tidak presensi." alih-alih
+        // "Tidak presensi masuk." yang seharusnya (konfirmasi kondisi presensi pada laporan pengujian).
+        if ($sedangBerlangsung) {
+            return $this->tambahkanKalimatIzinJam("{$bagianMasuk}.", $izinJam);
+        }
+
+        // Menangani kondisi FINAL ketika karyawan sama sekali tidak presensi masuk maupun pulang.
+        if (! $presensi->jam_masuk && ! $presensi->jam_pulang) {
+            return $this->tambahkanKalimatIzinJam('Tidak presensi.', $izinJam);
+        }
+
+        // Menangani kondisi ketika karyawan tidak presensi PULANG sama sekali, TETAPI presensi masuknya sendiri
+        // tergolong Normal (tepat waktu) - disederhanakan hanya menjadi "Tidak Presensi Pulang." tanpa ikut
+        // menyebut sisi masuk yang memang tidak bermasalah (konfirmasi kondisi presensi pada laporan pengujian).
+        if (! $presensi->jam_pulang && $this->masukNormal($presensi, $jamMasukTarget)) {
+            return $this->tambahkanKalimatIzinJam('Tidak Presensi Pulang.', $izinJam);
+        }
+
+        $bagianPulang = $this->bagianKeteranganPulang($presensi, $jamPulangTarget);
+
+        // Menangani kondisi ketika karyawan tidak presensi MASUK sama sekali, TETAPI presensi pulangnya sendiri
+        // tergolong Normal (tidak lebih awal dari jadwal) - disederhanakan hanya menjadi "Tidak Presensi Masuk."
+        // tanpa ikut menyebut sisi pulang yang memang tidak bermasalah.
+        if (! $presensi->jam_masuk && $this->pulangNormal($presensi, $jamPulangTarget)) {
+            return $this->tambahkanKalimatIzinJam('Tidak Presensi Masuk.', $izinJam);
+        }
+
+        // Menangani kondisi ketika masuk maupun pulang sama-sama tergolong normal, keterangan disederhanakan menjadi "Tepat waktu." saja.
+        if ($this->masukNormal($presensi, $jamMasukTarget) && $this->pulangNormal($presensi, $jamPulangTarget)) {
+            return $this->tambahkanKalimatIzinJam('Tepat waktu.', $izinJam);
+        }
+
+        // Menangani kondisi ketika presensi pulang SUDAH TERISI dan tergolong Normal (tidak lebih awal), TETAPI
+        // presensi masuknya sendiri TIDAK normal (lebih awal atau terlambat): keterangan disederhanakan hanya
+        // menjadi bagian masuk saja, tanpa ikut menyebut sisi pulang yang memang tidak bermasalah - simetris
+        // dengan penyederhanaan "Tidak Presensi Pulang."/"Tidak Presensi Masuk." di atas untuk kasus jam kosong,
+        // hanya saja di sini jam_pulang tetap terisi (bukan kosong). Sisi pulang yang bermasalah (lebih awal
+        // atau tidak presensi pulang sama sekali) TETAP disebutkan lewat baris gabungan di bawah, karena hanya
+        // pulang yang genuinely Normal yang boleh dilewatkan (konfirmasi kondisi presensi pada laporan pengujian).
+        if ($presensi->jam_pulang && $this->pulangNormal($presensi, $jamPulangTarget)) {
+            return $this->tambahkanKalimatIzinJam("{$bagianMasuk}.", $izinJam);
+        }
+
+        return $this->tambahkanKalimatIzinJam("{$bagianMasuk}, {$bagianPulang}.", $izinJam);
+    }
+
+    // Menentukan apakah presensi masuk tergolong "Normal": sudah presensi masuk, tidak lebih awal dari jadwal, dan tidak melewati batas toleransi keterlambatan.
+    private function masukNormal(Presensi $presensi, Carbon $jamMasukTarget): bool
+    {
+        return $presensi->jam_masuk
+            && ! $presensi->jam_masuk->lessThan($jamMasukTarget)
+            && $presensi->menit_terlambat <= 0;
+    }
+
+    // Menentukan apakah presensi pulang tergolong "Normal": sudah presensi pulang dan tidak lebih awal dari jadwal.
+    private function pulangNormal(Presensi $presensi, Carbon $jamPulangTarget): bool
+    {
+        return $presensi->jam_pulang && ! $presensi->jam_pulang->lessThan($jamPulangTarget);
+    }
+
+    // Mengambil pengajuan Izin/Sakit durasi "Jam" yang sudah Disetujui untuk tanggal presensi ini, langsung dari data pengajuan Izin agar tetap akurat walau kolom keterangan presensi diedit manual.
+    private function izinJamDisetujuiUntuk(Presensi $presensi): ?Izin
+    {
+        return Izin::whereIn('jenis', ['Izin', 'Sakit'])
+            ->where('durasi', 'Jam')
+            ->where('id_karyawan', $presensi->id_karyawan)
+            ->where('status', 'Disetujui')
+            ->whereDate('tanggal_mulai', $presensi->tanggal)
+            ->latest('id_izin')
+            ->first();
+    }
+
+    // Menggabungkan kalimat keterangan dasar dengan kalimat izin sebagian hari sebagai baris kedua, apabila ada pengajuan izin durasi "Jam" yang relevan; jika tidak ada, kalimat dasar dikembalikan apa adanya.
+    private function tambahkanKalimatIzinJam(string $kalimatDasar, ?Izin $izinJam): string
+    {
+        // Memastikan ada pengajuan izin durasi "Jam" yang relevan sebelum kalimat tambahan disusun.
+        if (! $izinJam) {
+            return $kalimatDasar;
+        }
+
+        $rentang = $izinJam->rentangJam();
+        $kalimatIzin = $rentang
+            ? "{$izinJam->jenis} mulai dari {$rentang['mulai']} WIB sampai {$rentang['selesai']} WIB"
+            : "{$izinJam->jenis}: " . ($izinJam->alasan ?: 'tidak ada alasan yang dicantumkan');
+
+        return "{$kalimatDasar}\n{$kalimatIzin}";
+    }
+
+    // Menyusun bagian "masuk" dari kalimat keterangan otomatis, berdasarkan selisih jam masuk aktual terhadap jadwal target.
+    private function bagianKeteranganMasuk(Presensi $presensi, Carbon $jamMasukTarget): string
+    {
+        // Menangani kondisi ketika karyawan tidak presensi masuk sama sekali.
+        if (! $presensi->jam_masuk) {
+            return 'Tidak presensi masuk';
+        }
+
+        $menitLebihAwal = $presensi->jam_masuk->lessThan($jamMasukTarget)
+            ? $presensi->jam_masuk->diffInMinutes($jamMasukTarget) : 0;
+        // Menangani kondisi ketika presensi masuk lebih awal dari jadwal.
+        if ($menitLebihAwal > 0) {
+            return "Masuk lebih awal {$menitLebihAwal} menit";
+        }
+
+        // Menangani kondisi ketika presensi masuk melewati batas toleransi keterlambatan.
+        if ($presensi->menit_terlambat > 0) {
+            return "Terlambat {$presensi->menit_terlambat} menit";
+        }
+
+        return 'Masuk tepat waktu';
+    }
+
+    // Menyusun bagian "pulang" dari kalimat keterangan otomatis, berdasarkan selisih jam pulang aktual terhadap jadwal target; hanya dipakai untuk baris yang sudah final.
+    private function bagianKeteranganPulang(Presensi $presensi, Carbon $jamPulangTarget): string
+    {
+        // Menangani kondisi ketika karyawan tidak presensi pulang sama sekali.
+        if (! $presensi->jam_pulang) {
+            return 'Tidak presensi pulang';
+        }
+
+        $menitPulangLebihAwal = $presensi->jam_pulang->lessThan($jamPulangTarget)
+            ? $presensi->jam_pulang->diffInMinutes($jamPulangTarget) : 0;
+        // Menangani kondisi ketika presensi pulang lebih awal dari jadwal.
+        if ($menitPulangLebihAwal > 0) {
+            return "Pulang lebih awal {$menitPulangLebihAwal} menit";
+        }
+
+        return "Pulang pukul {$presensi->jam_pulang->format('H:i')} WIB";
+    }
+
+    // Menyusun kalimat otomatis untuk kolom "Keterangan Lembur", berdasarkan pengajuan Lembur yang sudah Disetujui pada tanggal presensi yang sama.
+    // Menyusun kalimat keterangan lembur otomatis untuk baris presensi ini, berbeda kata kerja tergantung apakah
+    // presensi masih berlangsung ("Akan melakukan...") atau sudah final ("Telah melakukan...") - konfirmasi
+    // kondisi presensi pada laporan pengujian.
+    private function keteranganLemburOtomatis(Presensi $presensi, bool $sedangBerlangsung): string
+    {
+        $izinLembur = Izin::where('id_karyawan', $presensi->id_karyawan)
+            ->where('jenis', 'Lembur')
+            ->where('status', 'Disetujui')
+            ->whereDate('tanggal_mulai', $presensi->tanggal)
+            ->first();
+
+        // Memastikan ada pengajuan lembur yang disetujui pada tanggal ini sebelum kalimat keterangan lembur disusun.
+        if (! $izinLembur) {
+            return 'Tidak ada lembur.';
+        }
+
+        $rentang = $izinLembur->rentangLembur();
+        $alasan = $izinLembur->alasan ?: 'tidak ada alasan yang dicantumkan';
+
+        // Menentukan kata kerja sesuai status presensi saat ini: "Akan melakukan" selagi presensi masih
+        // berlangsung (lembur belum tentu selesai dijalankan), atau "Telah melakukan" setelah presensi final.
+        $kataKerja = $sedangBerlangsung ? 'Akan melakukan' : 'Telah melakukan';
+
+        // Menangani kondisi ketika rentang jam lembur belum ditentukan.
+        if (! $rentang) {
+            return "{$kataKerja} lembur (durasi belum ditentukan) karena {$alasan}.";
+        }
+
+        $mulai = Carbon::createFromFormat('H:i', $rentang['mulai']);
+        $selesai = Carbon::createFromFormat('H:i', $rentang['selesai']);
+        // Menangani kondisi lembur lintas tengah malam, dengan menggeser waktu selesai ke hari berikutnya.
+        if ($selesai->lessThanOrEqualTo($mulai)) {
+            $selesai->addDay();
+        }
+
+        $menit = $mulai->diffInMinutes($selesai);
+        $jam = intdiv($menit, 60);
+        $sisaMenit = $menit % 60;
+
+        return "{$kataKerja} lembur selama {$jam} jam {$sisaMenit} menit karena {$alasan}.";
+    }
+
+    // Mengambil data karyawan milik akun user yang sedang login, beserta relasi shift dan jabatan.
+    private function currentKaryawan(): Karyawan
+    {
+        return Karyawan::where('id_user', $this->currentUserId())->with(['shift', 'jabatan'])->firstOrFail();
+    }
+
+    // Mengambil id_user milik akun yang sedang login dari data sesi.
+    private function currentUserId(): int
+    {
+        return request()->session()->get('auth_user')['id_user'];
+    }
+}

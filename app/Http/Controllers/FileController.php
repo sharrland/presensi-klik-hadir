@@ -1,0 +1,82 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Izin;
+use App\Models\Karyawan;
+use App\Models\Presensi;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+
+// Digunakan untuk menyajikan file lampiran (bukti izin dan foto presensi masuk/pulang) langsung melalui aplikasi, agar tampilan tetap berfungsi walau symlink storage tidak tersedia di server, dengan hak akses dibatasi sesuai role pengguna.
+class FileController extends Controller
+{
+    // Menampilkan bukti izin langsung di dalam halaman (inline), dipakai untuk pratinjau gambar/PDF pada modal.
+    public function bukti(Izin $izin): BinaryFileResponse
+    {
+        return $this->serveBukti($izin, unduh: false);
+    }
+
+    // Menyediakan unduhan bukti izin sebagai file lampiran, menggunakan nama file asli seperti yang dilampirkan karyawan.
+    public function buktiUnduh(Izin $izin): BinaryFileResponse
+    {
+        return $this->serveBukti($izin, unduh: true);
+    }
+
+    // Menyajikan file bukti izin sebagai tampilan inline atau unduhan, setelah memastikan hak akses dan keberadaan filenya.
+    private function serveBukti(Izin $izin, bool $unduh): BinaryFileResponse
+    {
+        // Membatasi akses bukti izin hanya untuk admin atau karyawan pemilik pengajuan tsb.
+        $this->authorizeIzin($izin);
+
+        // Memastikan file bukti terdaftar dan benar-benar tersedia di storage sebelum disajikan.
+        abort_unless($izin->bukti && Storage::disk('public')->exists($izin->bukti), 404);
+
+        $pathAsli = storage_path('app/public/' . $izin->bukti);
+        $namaFile = $izin->namaBuktiFile();
+
+        // Menentukan cara penyajian file: diunduh sebagai attachment atau ditampilkan inline di dalam halaman.
+        return $unduh
+            ? response()->download($pathAsli, $namaFile)
+            : response()->file($pathAsli, [
+                'Content-Disposition' => 'inline; filename="' . addslashes($namaFile) . '"',
+            ]);
+    }
+
+    // Menampilkan foto presensi masuk/pulang langsung di dalam halaman (inline), dengan $tipe dibatasi ke 'masuk' atau 'pulang'.
+    public function fotoPresensi(Presensi $presensi, string $tipe): BinaryFileResponse
+    {
+        // Membatasi akses foto presensi hanya untuk admin atau karyawan pemilik baris presensi tsb.
+        $this->authorizePresensi($presensi);
+
+        $path = $tipe === 'masuk' ? $presensi->foto_masuk : $presensi->foto_pulang;
+
+        // Memastikan path foto tersimpan dan benar-benar tersedia di storage sebelum disajikan.
+        abort_unless($path && Storage::disk('public')->exists($path), 404);
+
+        return response()->file(storage_path('app/public/' . $path));
+    }
+
+    // Membatasi akses bukti izin: admin boleh mengakses semua, karyawan hanya boleh mengakses pengajuan izin miliknya sendiri.
+    // Logika kepemilikan disentralisasi lewat App\Support\Akses, dipakai bersama oleh IzinController (lihat perbaikan I11 pada laporan pengujian).
+    private function authorizeIzin(Izin $izin): void
+    {
+        $role = session('auth_user')['role'];
+
+        abort_unless(\App\Support\Akses::bolehLihatIzin($role, $role === 'admin' ? null : $this->currentKaryawanId(), $izin), 403);
+    }
+
+    // Membatasi akses foto presensi: admin boleh mengakses semua, karyawan hanya boleh mengakses baris presensi miliknya sendiri.
+    private function authorizePresensi(Presensi $presensi): void
+    {
+        $role = session('auth_user')['role'];
+
+        abort_unless(\App\Support\Akses::bolehLihatPresensi($role, $role === 'admin' ? null : $this->currentKaryawanId(), $presensi), 403);
+    }
+
+    // Mengambil id_karyawan milik akun user yang sedang login, dipakai untuk pengecekan hak akses.
+    private function currentKaryawanId(): int
+    {
+        return Karyawan::where('id_user', session('auth_user')['id_user'])->value('id_karyawan');
+    }
+}

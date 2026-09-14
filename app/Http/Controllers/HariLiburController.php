@@ -1,0 +1,314 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\HariLibur;
+use App\Models\Karyawan;
+use App\Support\Toast;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
+
+// Digunakan untuk mengelola data Hari Libur, meliputi daftar, tambah, ubah, dan hapus aturan libur baik pola Tanggal Tertentu maupun Hari Mingguan.
+class HariLiburController extends Controller
+{
+    // Menentukan daftar jenis libur yang dapat dipilih.
+    private const JENIS = ['Nasional', 'Operasional', 'Khusus', 'Rutin', 'Lainnya'];
+
+    // Menentukan daftar pola libur yang dapat dipilih beserta labelnya.
+    private const POLA = [
+        'tanggal_tertentu' => 'Tanggal Tertentu',
+        'hari_mingguan' => 'Berdasarkan Hari',
+    ];
+
+    // Menentukan daftar kolom yang diizinkan untuk pengurutan data pada halaman daftar Hari Libur.
+    private const SORTABLE = ['tanggal_mulai', 'jenis_libur', 'karyawan'];
+
+    // Menentukan nama bulan dalam Bahasa Indonesia (1-12), dipakai untuk pencocokan pencarian "q" berdasarkan nama bulan.
+    private const BULAN = [
+        1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
+        5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
+        9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
+    ];
+
+    // Menampilkan daftar Hari Libur dengan dukungan pencarian multi-kriteria (keterangan, nama karyawan, nama hari, nama bulan, tahun, tanggal, dan frasa "Semua Karyawan"), filter jenis libur, pengurutan, dan pagination.
+    public function index(Request $request): View
+    {
+        // Menentukan kolom dan arah pengurutan berdasarkan input pengguna, dengan nilai default tanggal_mulai menurun.
+        $sort = in_array($request->input('sort'), self::SORTABLE, true) ? $request->input('sort') : 'tanggal_mulai';
+        $dir = $request->input('dir') === 'asc' ? 'asc' : 'desc';
+
+        // Mengambil data Hari Libur beserta relasi karyawan, disaring berdasarkan kata kunci pencarian dan jenis libur jika diisi.
+        $query = HariLibur::with('karyawan.user')
+            ->when($request->filled('q'), function ($q) use ($request) {
+                $term = trim((string) $request->q);
+                $q->where(function ($q2) use ($term) {
+                    $q2->where('keterangan', 'like', "%{$term}%")
+                        ->orWhereHas('karyawan.user', fn ($q3) => $q3->where('nama', 'like', "%{$term}%"));
+
+                    // Menangani pencocokan kata kunci terhadap frasa "Semua Karyawan", untuk baris libur yang berlaku umum (id_karyawan kosong).
+                    if ($term !== '' && str_contains('semua karyawan', mb_strtolower($term))) {
+                        $q2->orWhereNull('id_karyawan');
+                    }
+
+                    // Menangani pencocokan kata kunci terhadap nama hari (pola Hari Mingguan) yang mengandung kata kunci tsb.
+                    $hariCocok = collect(HariLibur::HARI)->filter(fn ($label) => stripos($label, $term) !== false)->keys();
+                    foreach ($hariCocok as $slug) {
+                        $q2->orWhereJsonContains('daftar_hari_mingguan', $slug);
+                    }
+
+                    // Menangani pencocokan kata kunci terhadap nama bulan, dicek pada tanggal_mulai maupun tanggal_selesai.
+                    $bulanCocok = collect(self::BULAN)->filter(fn ($label) => stripos($label, $term) !== false)->keys();
+                    foreach ($bulanCocok as $bulanNum) {
+                        $q2->orWhereMonth('tanggal_mulai', $bulanNum)
+                            ->orWhereMonth('tanggal_selesai', $bulanNum);
+                    }
+
+                    // Menangani pencocokan kata kunci berupa angka, dicek sebagai tahun (4 digit) atau tanggal dalam bulan (1-31).
+                    if (ctype_digit($term) && $term !== '') {
+                        if (strlen($term) === 4) {
+                            $q2->orWhereYear('tanggal_mulai', $term)
+                                ->orWhereYear('tanggal_selesai', $term);
+                        } elseif (strlen($term) <= 2) {
+                            $q2->orWhereDay('tanggal_mulai', $term)
+                                ->orWhereDay('tanggal_selesai', $term);
+                        }
+                    }
+
+                    // Menangani pencocokan kata kunci terhadap beberapa format tanggal lengkap yang mungkin diketik pengguna.
+                    $q2->orWhereRaw("DATE_FORMAT(tanggal_mulai, '%d-%m-%Y') LIKE ?", ["%{$term}%"])
+                        ->orWhereRaw("DATE_FORMAT(tanggal_mulai, '%d/%m/%Y') LIKE ?", ["%{$term}%"])
+                        ->orWhereRaw("DATE_FORMAT(tanggal_selesai, '%d-%m-%Y') LIKE ?", ["%{$term}%"])
+                        ->orWhereRaw("DATE_FORMAT(tanggal_selesai, '%d/%m/%Y') LIKE ?", ["%{$term}%"]);
+                });
+            })
+            ->when($request->filled('jenis_libur'), fn ($q) => $q->where('jenis_libur', $request->jenis_libur));
+
+        // Menentukan cara pengurutan berdasarkan kolom yang dipilih: kolom "karyawan" diurutkan lewat subquery karena namanya berasal dari tabel relasi, kolom lain diurutkan langsung.
+        if ($sort === 'karyawan') {
+            $query->orderBy(
+                Karyawan::join('user', 'user.id_user', '=', 'karyawan.id_user')
+                    ->select('user.nama')
+                    ->whereColumn('karyawan.id_karyawan', 'hari_libur.id_karyawan'),
+                $dir
+            );
+        } else {
+            $query->orderBy($sort, $dir);
+        }
+        // Menambahkan pengurutan tanggal_mulai menurun sebagai kriteria kedua ketika pengurutan utama bukan berdasarkan tanggal_mulai.
+        if ($sort !== 'tanggal_mulai') {
+            $query->orderByDesc('tanggal_mulai');
+        }
+        $query->orderByDesc('id_libur');
+
+        /** @var \Illuminate\Pagination\LengthAwarePaginator $hariLibur */
+        $hariLibur = $query->paginate(10);
+        $hariLibur = $hariLibur->withQueryString();
+
+        return view('presensi.hari-libur', ['hariLibur' => $hariLibur, 'jenisList' => self::JENIS, 'sort' => $sort, 'dir' => $dir]);
+    }
+
+    // Menampilkan halaman detail satu aturan Hari Libur beserta tombol Edit/Hapus, yang hanya ditampilkan
+    // apabila hari libur ini belum sepenuhnya terjadi (lihat HariLibur::sudahTerjadi()).
+    public function show(HariLibur $hari_libur): View
+    {
+        $hari_libur->load('karyawan.user');
+
+        return view('presensi.hari-libur-detail', [
+            'item' => $hari_libur,
+            'polaList' => self::POLA,
+            'hariList' => HariLibur::HARI,
+        ]);
+    }
+
+    // Menampilkan halaman form tambah Hari Libur beserta daftar jenis, pola, hari, dan daftar karyawan aktif.
+    public function create(): View
+    {
+        return view('presensi.hari-libur-create', [
+            'jenisList' => self::JENIS,
+            'polaList' => self::POLA,
+            'hariList' => HariLibur::HARI,
+            'karyawan' => $this->daftarKaryawan(),
+        ]);
+    }
+
+    // Menangani proses penyimpanan data Hari Libur baru setelah data tervalidasi, termasuk pengecekan duplikat dan riwayat data yang pernah dihapus.
+    public function store(Request $request): RedirectResponse
+    {
+        $data = $this->validasi($request);
+
+        // Menyimpan data Hari Libur baru ke dalam database.
+        HariLibur::create($data);
+
+        // Menampilkan pesan sukses; apabila tanggal ini pernah dipakai lalu dihapus, gabungkan dengan info riwayat tsb (lihat validasi()).
+        $riwayat = session()->pull('info_riwayat_libur');
+        $riwayat ? Toast::info('Hari libur berhasil ditambahkan. ' . $riwayat) : Toast::success('Hari libur berhasil ditambahkan.');
+
+        return redirect()->route('hari-libur.index');
+    }
+
+    // Menampilkan halaman form edit Hari Libur beserta daftar jenis, pola, hari, dan daftar karyawan aktif. Ditolak apabila hari libur ini sudah sepenuhnya terjadi (hanya bisa dilihat detailnya).
+    public function edit(HariLibur $hari_libur): View
+    {
+        abort_if($hari_libur->sudahTerjadi(), 403, 'Data hari libur yang sudah terjadi tidak dapat diubah.');
+
+        return view('presensi.hari-libur-edit', [
+            'item' => $hari_libur,
+            'jenisList' => self::JENIS,
+            'polaList' => self::POLA,
+            'hariList' => HariLibur::HARI,
+            'karyawan' => $this->daftarKaryawan(),
+        ]);
+    }
+
+    // Menangani proses pembaruan data Hari Libur setelah data tervalidasi, termasuk pengecekan duplikat (mengecualikan baris ini sendiri) dan riwayat data yang pernah dihapus. Ditolak apabila hari libur ini sudah sepenuhnya terjadi (hanya bisa dilihat detailnya).
+    public function update(Request $request, HariLibur $hari_libur): RedirectResponse
+    {
+        abort_if($hari_libur->sudahTerjadi(), 403, 'Data hari libur yang sudah terjadi tidak dapat diubah.');
+
+        $data = $this->validasi($request, $hari_libur);
+
+        // Memperbarui data Hari Libur dengan data yang sudah divalidasi.
+        $hari_libur->update($data);
+
+        // Menampilkan pesan sukses; apabila tanggal ini pernah dipakai lalu dihapus, gabungkan dengan info riwayat tsb (lihat validasi()).
+        $riwayat = session()->pull('info_riwayat_libur');
+        $riwayat ? Toast::info('Hari libur berhasil diperbarui. ' . $riwayat) : Toast::success('Hari libur berhasil diperbarui.');
+
+        return redirect()->route('hari-libur.index');
+    }
+
+    // Menghapus satu aturan Hari Libur. Ditolak apabila hari libur ini sudah sepenuhnya terjadi (hanya bisa
+    // dilihat detailnya). Penghapusan ini soft delete (data tidak benar-benar hilang dari database), sehingga:
+    // (1) riwayat presensi yang sudah tercatat tidak berubah, dan Rekap Presensi bulan yang sudah berlalu tetap menampilkan
+    //     tanggal ini sebagai "Libur" meski dihapus di sini, disengaja maupun tidak sengaja (lihat HariLibur::daftarUntukTermasukTerhapus);
+    // (2) apabila admin menambahkan lagi hari libur pada tanggal yang sama nantinya, sistem masih bisa mendeteksi riwayatnya.
+    public function destroy(HariLibur $hari_libur): RedirectResponse
+    {
+        abort_if($hari_libur->sudahTerjadi(), 403, 'Data hari libur yang sudah terjadi tidak dapat dihapus.');
+
+        // Menghapus (soft delete) data Hari Libur dari database.
+        $hari_libur->delete();
+
+        // Menampilkan pesan sukses sekaligus menegaskan bahwa riwayat presensi (termasuk Rekap Presensi) tidak ikut berubah.
+        Toast::success('Hari libur berhasil dihapus. Riwayat presensi dan Rekap Presensi yang sudah tercatat tidak berubah.');
+
+        return back();
+    }
+
+    // Memvalidasi data form Hari Libur sesuai pola yang dipilih (Tanggal Tertentu atau Hari Mingguan), mengecek duplikat/irisan
+    // periode sesuai, lalu menyusun data akhir yang siap disimpan. $hariLibur diisi saat proses ubah
+    // (edit) agar baris itu sendiri dikecualikan dari pengecekan duplikat.
+    private function validasi(Request $request, ?HariLibur $hariLibur = null): array
+    {
+        // Memastikan data valid sesuai pola libur yang dipilih: pola Tanggal Tertentu mewajibkan rentang tanggal, pola Hari Mingguan mewajibkan karyawan, daftar hari, dan tanggal mulai berlaku. Sampai Tanggal untuk pola Hari Mingguan bersifat opsional: jika kosong, pola berlaku terus-menerus tanpa batas akhir.
+        $validated = $request->validate([
+            'id_karyawan' => ['nullable', 'exists:karyawan,id_karyawan'],
+            'pola_libur' => ['required', Rule::in(array_keys(self::POLA))],
+            'jenis_libur' => ['required', Rule::in(self::JENIS)],
+            'keterangan' => ['nullable', 'string', 'max:255'],
+
+            'tanggal_mulai' => ['required_if:pola_libur,tanggal_tertentu', 'nullable', 'date'],
+            'tanggal_selesai' => ['required_if:pola_libur,tanggal_tertentu', 'nullable', 'date', 'after_or_equal:tanggal_mulai'],
+
+            'hari_libur' => ['required_if:pola_libur,hari_mingguan', 'array', 'min:1'],
+            'hari_libur.*' => [Rule::in(array_keys(HariLibur::HARI))],
+            'mulai_berlaku' => ['required_if:pola_libur,hari_mingguan', 'nullable', 'date'],
+            'sampai_tanggal' => ['nullable', 'date', 'after_or_equal:mulai_berlaku'],
+        ]);
+
+        $idKaryawan = $validated['id_karyawan'] ?? null;
+        $kecuali = $hariLibur?->id_libur;
+
+        // Menyusun data akhir untuk pola Hari Mingguan, memetakan field form ke kolom tanggal_mulai/tanggal_selesai dan daftar_hari_mingguan. Tipe akhir berulang ditentukan otomatis dari terisi/tidaknya Sampai Tanggal.
+        if ($validated['pola_libur'] === 'hari_mingguan') {
+            $daftarHari = array_values($validated['hari_libur']);
+            $mulaiBerlaku = $validated['mulai_berlaku'];
+            $sampaiTanggal = $validated['sampai_tanggal'] ?? null;
+            $tipeAkhirBerulang = $sampaiTanggal ? 'pilih_tanggal' : 'tidak_ditentukan';
+
+            // Menolak apabila karyawan (atau "Semua Karyawan") dan salah satu harinya sama dengan data aktif lain yang periode berlakunya beririsan.
+            $duplikat = HariLibur::duplikatHariAktif($idKaryawan, $daftarHari, $mulaiBerlaku, $sampaiTanggal, $kecuali);
+            if ($duplikat) {
+                throw ValidationException::withMessages([
+                    'hari_libur' => [$this->pesanDuplikatHari($duplikat, $mulaiBerlaku, $sampaiTanggal)],
+                ]);
+            }
+
+            return [
+                'id_karyawan' => $idKaryawan,
+                'pola_libur' => 'hari_mingguan',
+                'jenis_libur' => $validated['jenis_libur'],
+                'keterangan' => $validated['keterangan'] ?? null,
+                'tanggal_mulai' => $mulaiBerlaku,
+                'tanggal_selesai' => $sampaiTanggal,
+                'daftar_hari_mingguan' => $daftarHari,
+                'tipe_akhir_berulang' => $tipeAkhirBerulang,
+            ];
+        }
+
+        // Menyusun data akhir untuk pola Tanggal Tertentu, dengan kolom khusus pola Hari Mingguan dikosongkan.
+        $mulai = $validated['tanggal_mulai'];
+        $selesai = $validated['tanggal_selesai'];
+
+        // Menolak apabila tanggal ini beririsan dengan data aktif lain dalam cakupan karyawan yang sama.
+        $duplikatAktif = HariLibur::duplikatTanggalAktif($idKaryawan, $mulai, $selesai, $kecuali);
+        if ($duplikatAktif) {
+            throw ValidationException::withMessages([
+                'tanggal_mulai' => ["Data hari libur dengan jenis {$duplikatAktif->jenis_libur} pada tanggal tersebut sudah ada."],
+            ]);
+        }
+
+        // Mengecek riwayat data yang pernah dipakai pada tanggal ini lalu dihapus, untuk ditampilkan sebagai informasi (tidak menolak penyimpanan).
+        $riwayatTerhapus = HariLibur::riwayatTanggalTerhapus($idKaryawan, $mulai, $selesai);
+        if ($riwayatTerhapus) {
+            session()->flash(
+                'info_riwayat_libur',
+                "Data hari libur pada tanggal tersebut pernah digunakan dan telah dihapus. Jenis libur: {$riwayatTerhapus->jenis_libur}."
+            );
+        }
+
+        return [
+            'id_karyawan' => $idKaryawan,
+            'pola_libur' => 'tanggal_tertentu',
+            'jenis_libur' => $validated['jenis_libur'],
+            'keterangan' => $validated['keterangan'] ?? null,
+            'tanggal_mulai' => $mulai,
+            'tanggal_selesai' => $selesai,
+            'daftar_hari_mingguan' => null,
+            'tipe_akhir_berulang' => null,
+        ];
+    }
+
+    // Menyusun pesan penolakan untuk duplikat pola Hari Mingguan.
+    // periode lama tanpa batas akhir atau sudah terlewat, periode identik, atau periode beririsan sebagian.
+    private function pesanDuplikatHari(HariLibur $duplikat, string $mulaiBerlakuBaru, ?string $sampaiTanggalBaru): string
+    {
+        // Menangani kondisi data lama tanpa batas akhir (Sampai: Tidak Ditentukan) — periode baru pasti beririsan berapa pun isinya.
+        if (! $duplikat->tanggal_selesai) {
+            return 'Data hari libur karyawan pada hari tersebut sudah ada.';
+        }
+
+        // Menangani kondisi periode baru persis sama dengan periode data lama.
+        $periodeSamaPersis = $duplikat->tanggal_mulai->toDateString() === $mulaiBerlakuBaru
+            && $sampaiTanggalBaru === $duplikat->tanggal_selesai->toDateString();
+        if ($periodeSamaPersis) {
+            return 'Data hari libur karyawan pada periode tersebut sudah ada.';
+        }
+
+        // Menangani sisa kondisi: periode baru beririsan sebagian dengan periode data lama.
+        return 'Data hari libur karyawan pada periode tersebut sudah ada atau beririsan dengan data sebelumnya.';
+    }
+
+    // Mengambil daftar karyawan berstatus aktif beserta data user-nya, diurutkan berdasarkan nama, dipakai untuk mengisi pilihan karyawan pada form Hari Libur.
+    private function daftarKaryawan()
+    {
+        return Karyawan::with('user')
+            ->whereHas('user', fn ($q) => $q->where('status', 'aktif'))
+            ->get()
+            ->sortBy(fn ($k) => $k->user->nama)
+            ->values();
+    }
+}

@@ -1,0 +1,99 @@
+{{--
+    Menyediakan form presensi masuk/pulang bersama, dikendalikan oleh Pengaturan Presensi:
+    - $pengaturan->gunakan_foto_selfie: menentukan apakah pengguna wajib mengambil foto lewat kamera
+      langsung (getUserMedia + snapshot) sebelum tombol submit aktif - berfungsi sama di HP maupun
+      laptop/webcam, dengan fallback pilih dari galeri kalau kamera tidak bisa diakses. Kalau Tidak,
+      presensi cukup klik tombol.
+    - $pengaturan->gunakan_radius_lokasi: menentukan apakah koordinat GPS browser diambil dulu
+      (otomatis saat form dimuat) dan dikirim sebagai hidden input; validasi radius dilakukan di
+      server (lihat PresensiController).
+
+    Params: $aksi (route url), $label, $ikon, $tombolKelas
+--}}
+<form method="POST" action="{{ $aksi }}" enctype="multipart/form-data"
+    x-data="presensiForm({{ $pengaturan->gunakan_radius_lokasi ? 'true' : 'false' }}, {{ $pengaturan->gunakan_foto_selfie ? 'true' : 'false' }})"
+    @submit="mengirim = true">
+    @csrf
+    {{-- Menyediakan hidden input untuk mengirim koordinat GPS (latitude, longitude) bersama form. --}}
+    <input type="hidden" name="latitude" x-model="latitude">
+    <input type="hidden" name="longitude" x-model="longitude">
+
+    {{-- Menyediakan input dan alur pengambilan foto selfie ketika fitur foto selfie diaktifkan. --}}
+    @if($pengaturan->gunakan_foto_selfie)
+        <input type="file" name="foto" accept="image/*" x-ref="inputFoto" class="hidden" @change="onFilePicked($event)">
+
+        <div class="mb-4">
+            {{-- Menampilkan tampilan awal ketika belum ada foto dan kamera belum dibuka. --}}
+            <div x-show="!kameraAktif && !fotoPreview" x-cloak>
+                <div class="border-2 border-dashed border-outline-variant rounded-xl aspect-[3/4] sm:aspect-video flex flex-col items-center justify-center gap-3 bg-surface-container-low px-4 text-center">
+                    <span class="material-symbols-outlined text-4xl text-secondary">photo_camera</span>
+                    <p class="text-body-md text-on-surface-variant">Ambil foto selfi untuk presensi</p>
+                    <div class="flex flex-wrap items-center justify-center gap-2">
+                        <button type="button" @click="bukaKamera()" class="bg-primary text-on-primary font-semibold text-caption px-4 py-2 rounded-full hover:shadow-md transition-all flex items-center gap-1.5">
+                            <span class="material-symbols-outlined text-[18px]">photo_camera</span> Buka Kamera
+                        </button>
+                        <button type="button" @click="$refs.inputFoto.click()" class="border border-outline-variant text-secondary font-semibold text-caption px-4 py-2 rounded-full hover:bg-surface-container-lowest transition-all flex items-center gap-1.5">
+                            <span class="material-symbols-outlined text-[18px]">image</span> Pilih dari Galeri
+                        </button>
+                    </div>
+                    <p x-show="kameraError" x-cloak class="text-error text-caption" x-text="kameraError"></p>
+                </div>
+            </div>
+
+            {{-- Menampilkan tampilan live saat kamera sedang aktif. --}}
+            <div x-show="kameraAktif" x-cloak>
+                <div class="relative rounded-xl overflow-hidden bg-black aspect-[3/4] sm:aspect-video">
+                    <video x-ref="video" autoplay playsinline muted class="w-full h-full object-cover [transform:scaleX(-1)]"></video>
+                </div>
+                <div class="flex items-center justify-center gap-3 mt-3">
+                    <button type="button" @click="tutupKamera()" class="border border-outline-variant text-secondary font-semibold text-caption px-4 py-2.5 rounded-full hover:bg-surface-container-low transition-all">
+                        Batal
+                    </button>
+                    <button type="button" @click="ambilFoto()" title="Ambil Foto" class="w-14 h-14 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-md hover:shadow-lg transition-all ring-4 ring-primary/20">
+                        <span class="material-symbols-outlined text-2xl">photo_camera</span>
+                    </button>
+                    <button type="button" @click="$refs.inputFoto.click()" class="border border-outline-variant text-secondary font-semibold text-caption px-4 py-2.5 rounded-full hover:bg-surface-container-low transition-all">
+                        Galeri
+                    </button>
+                </div>
+            </div>
+
+            {{-- Menampilkan pratinjau foto setelah foto berhasil diambil, beserta tombol untuk mengulanginya. --}}
+            <div x-show="fotoPreview" x-cloak class="relative">
+                <img :src="fotoPreview" alt="Pratinjau foto selfie presensi" class="w-full aspect-[3/4] sm:aspect-video object-cover rounded-xl">
+                <button type="button" @click="ulangiFoto()" class="absolute bottom-3 right-3 bg-surface-container-lowest/95 text-secondary text-caption font-semibold px-3.5 py-2 rounded-full shadow-sm hover:bg-surface-container-lowest flex items-center gap-1.5">
+                    <span class="material-symbols-outlined text-[16px]">refresh</span> Ambil Ulang
+                </button>
+            </div>
+        </div>
+    @endif
+
+    {{-- Menampilkan status pengambilan lokasi GPS ketika fitur radius lokasi diaktifkan. --}}
+    @if($pengaturan->gunakan_radius_lokasi)
+        <div class="mb-4 text-caption">
+            <template x-if="lokasiStatus === 'mencari'">
+                <p class="text-on-surface-variant flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span> Mengambil lokasi GPS Anda...</p>
+            </template>
+            <template x-if="lokasiStatus === 'siap'">
+                <p class="text-success flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px]">location_on</span> Lokasi GPS siap.</p>
+            </template>
+            <template x-if="lokasiStatus === 'gagal'">
+                <p class="text-error flex items-center gap-1.5">
+                    <span class="material-symbols-outlined text-[16px]">location_off</span>
+                    <span x-text="lokasiPesan"></span>
+                    <button type="button" @click="ambilLokasi()" class="underline font-semibold shrink-0">Coba lagi</button>
+                </p>
+            </template>
+        </div>
+    @endif
+
+    {{-- Menampilkan tombol aksi untuk mengirim presensi, dinonaktifkan sampai syarat (foto/lokasi) terpenuhi. --}}
+    <button type="submit" :disabled="!bisaSubmit || mengirim"
+        class="w-full {{ $tombolKelas }} font-semibold py-3.5 rounded-xl hover:shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-none">
+        <template x-if="!mengirim">
+            <span class="material-symbols-outlined">{{ $ikon }}</span>
+        </template>
+        <span class="material-symbols-outlined animate-spin" x-show="mengirim" x-cloak>progress_activity</span>
+        <span x-text="mengirim ? 'Memproses...' : '{{ $label }}'"></span>
+    </button>
+</form>

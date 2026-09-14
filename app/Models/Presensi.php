@@ -1,0 +1,43 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+class Presensi extends Model
+{
+    protected $table = 'presensi';
+    protected $primaryKey = 'id_presensi';
+    public $timestamps = true;
+
+    // Menentukan kolom yang boleh diisi secara massal untuk data Presensi, termasuk jam masuk/pulang, status, foto, dan koordinat lokasi.
+    protected $fillable = [
+        'id_karyawan', 'id_shift', 'tanggal', 'jam_masuk', 'jam_pulang',
+        'menit_terlambat', 'status', 'keterangan',
+        'foto_masuk', 'latitude_masuk', 'longitude_masuk',
+        'foto_pulang', 'latitude_pulang', 'longitude_pulang',
+        'jadwal_masuk', 'jadwal_pulang',
+    ];
+
+    // Menentukan tipe data hasil casting untuk kolom tanggal dan kolom waktu presensi.
+    protected $casts = [
+        'tanggal' => 'date',
+        'jam_masuk' => 'datetime',
+        'jam_pulang' => 'datetime',
+        'jadwal_masuk' => 'datetime',
+        'jadwal_pulang' => 'datetime',
+    ];
+
+    // Mengambil data karyawan pemilik baris presensi ini.
+    public function karyawan(): BelongsTo
+    {
+        return $this->belongsTo(Karyawan::class, 'id_karyawan', 'id_karyawan');
+    }
+
+    // Mengambil data shift yang berlaku pada baris presensi ini.
+    public function shift(): BelongsTo
+    {
+        return $this->belongsTo(Shift::class, 'id_shift', 'id_shift');
+    }
+}

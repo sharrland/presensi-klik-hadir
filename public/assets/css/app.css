@@ -1,0 +1,73 @@
+/**
+ * Presensi Resto application stylesheet.
+ * Extracted from the layout so presentation rules live outside the .blade.php files.
+ */
+
+body {
+    font-family: 'Inter', sans-serif;
+}
+
+.form-input-focus:focus {
+    outline: none;
+    box-shadow: 0 0 0 2px #0961d9;
+    border-color: #0961d9;
+}
+
+[x-cloak] {
+    display: none !important;
+}
+
+/**
+ * Confines the Leaflet street map (Setting Presensi > Tentukan Lokasi) to its
+ * own stacking context. Leaflet's internal panes/controls use z-index values
+ * up to ~1000, which is higher than the fixed app bar (header, z-30). Without
+ * this, once the page is scrolled the map's zoom controls/attribution can
+ * render on top of the app bar on desktop, or on top of the mobile navbar
+ * drawer trigger, because those Leaflet elements aren't nested inside any
+ * ancestor that creates its own stacking context.
+ *
+ * `isolation: isolate` (with a position + z-index fallback for older
+ * browsers) creates that missing stacking context on the map wrapper itself,
+ * so Leaflet's z-index values are only ever compared against each other
+ * inside the map - never against the app bar or sidebar/navbar outside it.
+ */
+#peta-lokasi {
+    position: relative;
+    isolation: isolate;
+    z-index: 0;
+}
+
+#peta-lokasi.leaflet-container {
+    position: relative;
+}
+
+/**
+ * Print styles - used by the "Print PDF" buttons on Laporan pages.
+ * Elements marked .no-print (search/filter bars, buttons, pagination, sidebar,
+ * topbar) are hidden; the browser's own "Save as PDF" print destination is
+ * used to produce the PDF, so no server-side PDF library is required.
+ */
+@media print {
+    aside,
+    main > header,
+    .no-print {
+        display: none !important;
+    }
+
+    main {
+        margin-left: 0 !important;
+    }
+
+    body {
+        background: #fff !important;
+    }
+
+    table {
+        font-size: 11px;
+    }
+
+    a {
+        text-decoration: none !important;
+        color: inherit !important;
+    }
+}
