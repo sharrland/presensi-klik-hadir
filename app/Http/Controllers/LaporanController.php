@@ -8,6 +8,7 @@ use App\Models\Karyawan;
 use App\Models\Presensi;
 use App\Services\PresensiService;
 use App\Support\LiburMendadak;
+use App\Support\SearchTerm;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
@@ -289,9 +290,11 @@ class LaporanController extends Controller
             ->with(['presensi' => fn ($q2) => $konstrain($q2)
                 ->select(['id_presensi', 'id_karyawan', 'id_shift', 'tanggal', 'status', 'jam_masuk', 'jam_pulang', 'jadwal_pulang'])
                 ->with('shift')])
+            // Karakter wildcard LIKE ('%' dan '_') di-escape lebih dulu lewat SearchTerm::like() agar
+            // diperlakukan sebagai karakter literal, bukan wildcard SQL (lihat Temuan #4 laporan pengujian).
             ->when($q !== '', fn ($qr) => $qr->where(fn ($q2) => $q2
-                ->whereHas('user', fn ($q3) => $q3->where('nama', 'like', '%' . $q . '%'))
-                ->orWhereHas('jabatan', fn ($q3) => $q3->where('nama_jabatan', 'like', '%' . $q . '%'))))
+                ->whereHas('user', fn ($q3) => $q3->where('nama', 'like', SearchTerm::like($q)))
+                ->orWhereHas('jabatan', fn ($q3) => $q3->where('nama_jabatan', 'like', SearchTerm::like($q)))))
             ->get()
             ->each(function (Karyawan $k) use ($kolomUntukStatus) {
                 $jumlah = ['jumlah_hadir' => 0, 'jumlah_terlambat' => 0, 'jumlah_izin' => 0, 'jumlah_sakit' => 0, 'jumlah_cuti' => 0, 'jumlah_alpha' => 0];

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Jabatan;
+use App\Support\SearchTerm;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -24,7 +25,9 @@ class JabatanController extends Controller
         // Mengambil data Jabatan beserta jumlah karyawan, disaring berdasarkan kata kunci pencarian dan status jika diisi.
         /** @var \Illuminate\Pagination\LengthAwarePaginator $jabatan */
         $jabatan = Jabatan::withCount('karyawan')
-            ->when($request->filled('q'), fn ($q) => $q->where('nama_jabatan', 'like', '%' . $request->q . '%'))
+            // Karakter wildcard LIKE ('%' dan '_') di-escape lebih dulu lewat SearchTerm::like() agar
+            // diperlakukan sebagai karakter literal, bukan wildcard SQL (lihat Temuan #4 laporan pengujian).
+            ->when($request->filled('q'), fn ($q) => $q->where('nama_jabatan', 'like', SearchTerm::like($request->q)))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
             ->orderBy($sort, $dir)
             ->paginate(10);

@@ -7,6 +7,7 @@ use App\Models\Karyawan;
 use App\Models\Shift;
 use App\Models\User;
 use App\Services\PresensiService;
+use App\Support\SearchTerm;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -50,12 +51,14 @@ class KaryawanController extends Controller
             ->join('shift', 'shift.id_shift', '=', 'karyawan.id_shift')
             ->with(['user', 'jabatan', 'shift'])
             ->when($request->filled('q'), function ($q) use ($request) {
-                $term = $request->q;
-                $q->where(function ($q2) use ($term) {
-                    $q2->where('user.nama', 'like', "%{$term}%")
-                        ->orWhere('jabatan.nama_jabatan', 'like', "%{$term}%")
-                        ->orWhere('shift.nama_shift', 'like', "%{$term}%")
-                        ->orWhere('karyawan.no_hp', 'like', "%{$term}%");
+                // Karakter wildcard LIKE ('%' dan '_') di-escape lebih dulu lewat SearchTerm::like() agar
+                // diperlakukan sebagai karakter literal, bukan wildcard SQL (lihat Temuan #4 laporan pengujian).
+                $likeTerm = SearchTerm::like($request->q);
+                $q->where(function ($q2) use ($likeTerm) {
+                    $q2->where('user.nama', 'like', $likeTerm)
+                        ->orWhere('jabatan.nama_jabatan', 'like', $likeTerm)
+                        ->orWhere('shift.nama_shift', 'like', $likeTerm)
+                        ->orWhere('karyawan.no_hp', 'like', $likeTerm);
                 });
             })
             ->when($request->filled('jabatan'), fn ($q) => $q->where('karyawan.id_jabatan', $request->jabatan))

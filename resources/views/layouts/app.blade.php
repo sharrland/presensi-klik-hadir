@@ -24,6 +24,21 @@
 <script src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
 <script src="{{ asset('assets/js/tailwind-config.js') }}"></script>
 <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}">
+{{-- Mendefinisikan ulang .h-app-sidebar di sini (bukan hanya di app.css) secara sengaja duplikat: blok
+     <style> inline ini SELALU ikut termuat bersama HTML halaman itu sendiri, sehingga aturan tinggi drawer
+     mobile ini tidak pernah bergantung pada file app.css eksternal berhasil ter-upload/ter-deploy bersamaan
+     dengan perubahan file ini, ataupun pada browser yang masih meng-cache versi app.css yang lebih lama
+     (file CSS di atas tidak memakai query string versi, jadi rawan tersangkut cache lama setelah deploy).
+     Tanpa aturan tinggi ini, elemen <aside> yang position:fixed tanpa CSS height eksplisit hanya akan
+     setinggi kontennya sendiri (shrink-to-fit) alih-alih memenuhi layar, sehingga drawer terlihat berhenti
+     di tengah layar dengan area kosong/backdrop gelap di bawahnya - persis seperti yang terjadi ketika
+     aturan ini belum ikut ter-deploy. --}}
+<style>
+.h-app-sidebar {
+    height: 100vh;
+    height: 100dvh;
+}
+</style>
 {{-- Menyediakan slot tambahan bagi halaman turunan untuk memuat CSS khusus halaman tersebut. --}}
 @stack('styles')
 </head>

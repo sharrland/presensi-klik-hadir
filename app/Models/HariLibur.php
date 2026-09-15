@@ -186,10 +186,24 @@ class HariLibur extends Model
         return $this->tanggal_selesai !== null && $this->tanggal_selesai->lt(Carbon::today());
     }
 
-    // Menerapkan filter cakupan karyawan (sama-sama umum/id_karyawan null, atau id_karyawan yang sama persis) pada query builder yang diberikan.
+    // Menerapkan filter cakupan karyawan untuk pengecekan DUPLIKAT, MELIPUTI cakupan silang (lihat Temuan #2
+    // laporan pengujian - sebelumnya hanya membandingkan umum-vs-umum atau spesifik-vs-spesifik secara eksklusif,
+    // sehingga duplikat lintas cakupan pada tanggal yang sama tidak pernah terdeteksi):
+    // - Saat memeriksa Hari Libur UMUM baru ($idKaryawan null): dibandingkan terhadap SEMUA baris aktif lain
+    //   (baik umum maupun spesifik milik karyawan mana pun), karena Hari Libur umum yang beririsan dengan Hari
+    //   Libur spesifik milik karyawan mana pun tetap menimbulkan ambiguitas jenis/nama libur untuk karyawan tsb.
+    // - Saat memeriksa Hari Libur SPESIFIK baru ($idKaryawan diisi): dibandingkan terhadap baris spesifik milik
+    //   karyawan yang SAMA, ATAU baris umum, tapi TIDAK terhadap baris spesifik milik karyawan lain (yang
+    //   memang tidak relevan/tidak beririsan secara cakupan).
     private static function terapkanCakupanKaryawan(Builder $query, ?int $idKaryawan): Builder
     {
-        return $idKaryawan ? $query->where('id_karyawan', $idKaryawan) : $query->whereNull('id_karyawan');
+        if ($idKaryawan === null) {
+            return $query;
+        }
+
+        return $query->where(function (Builder $q) use ($idKaryawan) {
+            $q->where('id_karyawan', $idKaryawan)->orWhereNull('id_karyawan');
+        });
     }
 
     // Menerapkan filter irisan rentang tanggal (pola Tanggal Tertentu) pada query builder yang diberikan, dalam cakupan karyawan yang sama.

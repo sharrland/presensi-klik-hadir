@@ -7,6 +7,7 @@ use App\Models\Izin;
 use App\Models\Karyawan;
 use App\Models\Presensi;
 use App\Models\Shift;
+use App\Support\SearchTerm;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -61,14 +62,17 @@ class IzinController extends Controller
         // Menangani pencarian kata kunci "q" terhadap seluruh kolom yang tampil di tabel (nama untuk admin, jenis, tanggal, status, alasan), termasuk pencocokan tanggal, nama bulan, tahun, dan format tanggal lengkap.
         $query->when($request->filled('q'), function ($q) use ($request, $role) {
             $term = trim((string) $request->q);
-            $q->where(function ($q2) use ($term, $role) {
-                $q2->where('jenis', 'like', "%{$term}%")
-                    ->orWhere('status', 'like', "%{$term}%")
-                    ->orWhere('alasan', 'like', "%{$term}%");
+            // Karakter wildcard LIKE ('%' dan '_') di-escape lebih dulu lewat SearchTerm::like() agar
+            // diperlakukan sebagai karakter literal, bukan wildcard SQL (lihat Temuan #4 laporan pengujian).
+            $likeTerm = SearchTerm::like($term);
+            $q->where(function ($q2) use ($term, $likeTerm, $role) {
+                $q2->where('jenis', 'like', $likeTerm)
+                    ->orWhere('status', 'like', $likeTerm)
+                    ->orWhere('alasan', 'like', $likeTerm);
 
                 // Menangani pencocokan kata kunci terhadap nama karyawan, hanya berlaku untuk admin.
                 if ($role === 'admin') {
-                    $q2->orWhereHas('karyawan.user', fn ($q3) => $q3->where('nama', 'like', "%{$term}%"));
+                    $q2->orWhereHas('karyawan.user', fn ($q3) => $q3->where('nama', 'like', $likeTerm));
                 }
 
                 // Menangani pencocokan kata kunci terhadap nama bulan, dicek pada tanggal_mulai maupun tanggal_selesai.
@@ -90,10 +94,10 @@ class IzinController extends Controller
                 }
 
                 // Menangani pencocokan kata kunci terhadap beberapa format tanggal lengkap yang mungkin diketik pengguna.
-                $q2->orWhereRaw("DATE_FORMAT(tanggal_mulai, '%d-%m-%Y') LIKE ?", ["%{$term}%"])
-                    ->orWhereRaw("DATE_FORMAT(tanggal_mulai, '%d/%m/%Y') LIKE ?", ["%{$term}%"])
-                    ->orWhereRaw("DATE_FORMAT(tanggal_selesai, '%d-%m-%Y') LIKE ?", ["%{$term}%"])
-                    ->orWhereRaw("DATE_FORMAT(tanggal_selesai, '%d/%m/%Y') LIKE ?", ["%{$term}%"]);
+                $q2->orWhereRaw("DATE_FORMAT(tanggal_mulai, '%d-%m-%Y') LIKE ?", [$likeTerm])
+                    ->orWhereRaw("DATE_FORMAT(tanggal_mulai, '%d/%m/%Y') LIKE ?", [$likeTerm])
+                    ->orWhereRaw("DATE_FORMAT(tanggal_selesai, '%d-%m-%Y') LIKE ?", [$likeTerm])
+                    ->orWhereRaw("DATE_FORMAT(tanggal_selesai, '%d/%m/%Y') LIKE ?", [$likeTerm]);
             });
         });
 
@@ -156,7 +160,11 @@ class IzinController extends Controller
 
         $data['id_karyawan'] = $karyawan->id_karyawan;
 
-        // Memastikan tidak ada pengajuan Izin/Sakit/Cuti lain milik karyawan ini yang tanggalnya tumpang tindih dengan periode yang diajukan.
+        // Memastikan tidak ada pengajuan Izin/Sakit/Cuti lain milik karyawan ini yang TANGGALNYA tumpang tindih
+        // dengan periode yang diajukan. SENGAJA hanya membandingkan tanggal_mulai/tanggal_selesai tanpa melihat
+        // jam_mulai/jam_selesai: dikonfirmasi sebagai aturan bisnis yang benar (lihat Temuan #1 laporan pengujian)
+        // bahwa karyawan hanya boleh memiliki SATU pengajuan Izin/Sakit/Cuti per tanggal, terlepas dari jamnya,
+        // sekalipun kedua pengajuan berdurasi "Jam" dengan rentang jam yang sama sekali tidak beririsan.
         $tumpangTindih = Izin::where('id_karyawan', $data['id_karyawan'])
             ->whereIn('status', ['Menunggu', 'Disetujui'])
             ->where('tanggal_mulai', '<=', $data['tanggal_selesai'])
@@ -374,7 +382,10 @@ class IzinController extends Controller
             $data['jam_selesai'] = null;
         }
 
-        // Memastikan tidak ada pengajuan Izin/Sakit/Cuti lain milik karyawan ini (di luar pengajuan yang sedang diedit) yang tanggalnya tumpang tindih dengan periode ini.
+        // Memastikan tidak ada pengajuan Izin/Sakit/Cuti lain milik karyawan ini (di luar pengajuan yang sedang
+        // diedit) yang TANGGALNYA tumpang tindih dengan periode ini. SENGAJA hanya membandingkan tanggal, bukan
+        // jam — sama seperti pada store() di atas, dikonfirmasi sebagai aturan bisnis yang benar (lihat Temuan #1
+        // laporan pengujian): satu tanggal hanya boleh punya satu pengajuan, terlepas dari jamnya.
         $tumpangTindih = Izin::where('id_karyawan', $izin->id_karyawan)
             ->where('id_izin', '!=', $izin->id_izin)
             ->whereIn('status', ['Menunggu', 'Disetujui'])

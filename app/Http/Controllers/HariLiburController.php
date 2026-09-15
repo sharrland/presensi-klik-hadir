@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\HariLibur;
 use App\Models\Karyawan;
+use App\Support\SearchTerm;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -44,9 +45,12 @@ class HariLiburController extends Controller
         $query = HariLibur::with('karyawan.user')
             ->when($request->filled('q'), function ($q) use ($request) {
                 $term = trim((string) $request->q);
-                $q->where(function ($q2) use ($term) {
-                    $q2->where('keterangan', 'like', "%{$term}%")
-                        ->orWhereHas('karyawan.user', fn ($q3) => $q3->where('nama', 'like', "%{$term}%"));
+                // Karakter wildcard LIKE ('%' dan '_') di-escape lebih dulu lewat SearchTerm::like() agar
+                // diperlakukan sebagai karakter literal, bukan wildcard SQL (lihat Temuan #4 laporan pengujian).
+                $likeTerm = SearchTerm::like($term);
+                $q->where(function ($q2) use ($term, $likeTerm) {
+                    $q2->where('keterangan', 'like', $likeTerm)
+                        ->orWhereHas('karyawan.user', fn ($q3) => $q3->where('nama', 'like', $likeTerm));
 
                     // Menangani pencocokan kata kunci terhadap frasa "Semua Karyawan", untuk baris libur yang berlaku umum (id_karyawan kosong).
                     if ($term !== '' && str_contains('semua karyawan', mb_strtolower($term))) {
@@ -78,10 +82,10 @@ class HariLiburController extends Controller
                     }
 
                     // Menangani pencocokan kata kunci terhadap beberapa format tanggal lengkap yang mungkin diketik pengguna.
-                    $q2->orWhereRaw("DATE_FORMAT(tanggal_mulai, '%d-%m-%Y') LIKE ?", ["%{$term}%"])
-                        ->orWhereRaw("DATE_FORMAT(tanggal_mulai, '%d/%m/%Y') LIKE ?", ["%{$term}%"])
-                        ->orWhereRaw("DATE_FORMAT(tanggal_selesai, '%d-%m-%Y') LIKE ?", ["%{$term}%"])
-                        ->orWhereRaw("DATE_FORMAT(tanggal_selesai, '%d/%m/%Y') LIKE ?", ["%{$term}%"]);
+                    $q2->orWhereRaw("DATE_FORMAT(tanggal_mulai, '%d-%m-%Y') LIKE ?", [$likeTerm])
+                        ->orWhereRaw("DATE_FORMAT(tanggal_mulai, '%d/%m/%Y') LIKE ?", [$likeTerm])
+                        ->orWhereRaw("DATE_FORMAT(tanggal_selesai, '%d-%m-%Y') LIKE ?", [$likeTerm])
+                        ->orWhereRaw("DATE_FORMAT(tanggal_selesai, '%d/%m/%Y') LIKE ?", [$likeTerm]);
                 });
             })
             ->when($request->filled('jenis_libur'), fn ($q) => $q->where('jenis_libur', $request->jenis_libur));
@@ -229,7 +233,10 @@ class HariLiburController extends Controller
             $sampaiTanggal = $validated['sampai_tanggal'] ?? null;
             $tipeAkhirBerulang = $sampaiTanggal ? 'pilih_tanggal' : 'tidak_ditentukan';
 
-            // Menolak apabila karyawan (atau "Semua Karyawan") dan salah satu harinya sama dengan data aktif lain yang periode berlakunya beririsan.
+            // Menolak apabila karyawan (atau "Semua Karyawan") dan salah satu harinya sama dengan data aktif lain yang
+            // periode berlakunya beririsan. Pengecekan ini kini MELIPUTI CAKUPAN SILANG (umum vs spesifik dan
+            // sebaliknya), bukan hanya cakupan yang sama persis - lihat HariLibur::terapkanCakupanKaryawan()
+            // dan Temuan #2 laporan pengujian.
             $duplikat = HariLibur::duplikatHariAktif($idKaryawan, $daftarHari, $mulaiBerlaku, $sampaiTanggal, $kecuali);
             if ($duplikat) {
                 throw ValidationException::withMessages([
@@ -253,11 +260,23 @@ class HariLiburController extends Controller
         $mulai = $validated['tanggal_mulai'];
         $selesai = $validated['tanggal_selesai'];
 
-        // Menolak apabila tanggal ini beririsan dengan data aktif lain dalam cakupan karyawan yang sama.
+        // Menolak apabila tanggal ini beririsan dengan data aktif lain, MELIPUTI CAKUPAN SILANG (mis. Hari Libur
+        // umum untuk semua karyawan dibandingkan juga terhadap Hari Libur spesifik milik karyawan tertentu pada
+        // tanggal yang sama, dan sebaliknya) - lihat HariLibur::terapkanCakupanKaryawan() dan Temuan #2 laporan
+        // pengujian. Sebelumnya kedua cakupan ini hanya dibandingkan secara eksklusif, sehingga duplikat lintas
+        // cakupan tidak pernah terdeteksi dan menyebabkan jenis/nama libur yang tampil ke pengguna bisa
+        // berubah-ubah tanpa alasan yang terlihat.
         $duplikatAktif = HariLibur::duplikatTanggalAktif($idKaryawan, $mulai, $selesai, $kecuali);
         if ($duplikatAktif) {
+            // Hasil duplikatAktif hanya mungkin bercakupan umum (id_karyawan null) atau spesifik milik karyawan
+            // yang sama persis dengan $idKaryawan (lihat filter pada terapkanCakupanKaryawan()), sehingga dua
+            // kondisi berikut sudah mencakup seluruh kemungkinan.
+            $keteranganCakupan = $duplikatAktif->id_karyawan === null
+                ? 'berlaku untuk semua karyawan'
+                : 'khusus untuk karyawan ini';
+
             throw ValidationException::withMessages([
-                'tanggal_mulai' => ["Data hari libur dengan jenis {$duplikatAktif->jenis_libur} pada tanggal tersebut sudah ada."],
+                'tanggal_mulai' => ["Data hari libur dengan jenis {$duplikatAktif->jenis_libur} ({$keteranganCakupan}) pada tanggal tersebut sudah ada."],
             ]);
         }
 

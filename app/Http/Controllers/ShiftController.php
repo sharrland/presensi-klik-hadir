@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Shift;
+use App\Support\SearchTerm;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -24,7 +25,9 @@ class ShiftController extends Controller
         // Mengambil data Shift beserta jumlah karyawan, disaring berdasarkan kata kunci pencarian dan status jika diisi.
         /** @var \Illuminate\Pagination\LengthAwarePaginator $shift */
         $shift = Shift::withCount('karyawan')
-            ->when($request->filled('q'), fn ($q) => $q->where('nama_shift', 'like', '%' . $request->q . '%'))
+            // Karakter wildcard LIKE ('%' dan '_') di-escape lebih dulu lewat SearchTerm::like() agar
+            // diperlakukan sebagai karakter literal, bukan wildcard SQL (lihat Temuan #4 laporan pengujian).
+            ->when($request->filled('q'), fn ($q) => $q->where('nama_shift', 'like', SearchTerm::like($request->q)))
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
             ->orderBy($sort, $dir)
             ->paginate(10);
