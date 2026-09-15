@@ -43,8 +43,12 @@
      Tentukan Lokasi yang memakai z-index hingga sekitar 700-1000. --}}
 <div x-show="mobileOpen" x-cloak @click="closeMobile()" x-transition.opacity class="fixed inset-0 bg-black/40 z-[9998] lg:hidden"></div>
 
-{{-- Menampilkan sidebar navigasi utama, dapat dilipat (collapsed) pada layar besar dan berupa drawer pada layar mobile. --}}
-<aside class="fixed left-0 top-0 h-screen flex flex-col py-6 border-r border-outline-variant/30 bg-surface-container-lowest z-[9999] transition-all duration-200 w-[260px]"
+{{-- Menampilkan sidebar navigasi utama, dapat dilipat (collapsed) pada layar besar dan berupa drawer pada layar mobile.
+     Menggunakan h-app-sidebar (100dvh dengan fallback 100vh, lihat app.css) alih-alih h-screen (100vh) bawaan
+     Tailwind, agar tinggi drawer selalu pas dengan viewport yang benar-benar terlihat di browser mobile
+     (address bar tidak ikut dihitung sebagai area tersembunyi), sehingga footer Profile/Logout di bagian
+     bawah selalu terlihat dan tidak pernah terdorong ke luar layar. --}}
+<aside class="fixed left-0 top-0 h-app-sidebar flex flex-col py-6 border-r border-outline-variant/30 bg-surface-container-lowest z-[9999] transition-all duration-200 w-[260px]"
        :class="[
             collapsed ? 'lg:w-sidebar_width_collapsed' : 'lg:w-sidebar_width',
             mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',

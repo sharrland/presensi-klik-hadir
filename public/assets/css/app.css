@@ -42,6 +42,31 @@ body {
 }
 
 /**
+ * Mobile-safe full-viewport height for the sidebar drawer (<aside>).
+ *
+ * The drawer previously used Tailwind's `h-screen` (`height: 100vh`). On
+ * mobile browsers, 100vh is measured against the "largest" viewport, i.e.
+ * as if the address bar / URL bar were already hidden. When the drawer is
+ * opened while that browser chrome is still visible, the drawer's real
+ * height ends up taller than what's actually visible on screen. Because
+ * the drawer is `position: fixed` (never scrolls as a whole - only its
+ * inner <nav> does), the part of it that falls below the visible area
+ * (the Profile/Logout footer at the very bottom) becomes unreachable:
+ * there's nothing to scroll to bring it back into view.
+ *
+ * `100dvh` (dynamic viewport height) instead tracks the *actual* visible
+ * viewport and updates live as the browser chrome shows/hides, so the
+ * drawer always exactly matches the visible screen. The `100vh` line is
+ * kept first as a fallback for older browsers that don't understand
+ * `dvh` - unsupported values are ignored, so those browsers simply keep
+ * using the `100vh` result.
+ */
+.h-app-sidebar {
+    height: 100vh;
+    height: 100dvh;
+}
+
+/**
  * Print styles - used by the "Print PDF" buttons on Laporan pages.
  * Elements marked .no-print (search/filter bars, buttons, pagination, sidebar,
  * topbar) are hidden; the browser's own "Save as PDF" print destination is
