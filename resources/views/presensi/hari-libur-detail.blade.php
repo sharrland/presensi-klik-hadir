@@ -1,21 +1,27 @@
-{{-- Menampilkan halaman detail satu aturan Hari Libur, beserta tombol Edit/Hapus yang hanya ditampilkan selagi hari libur ini belum sepenuhnya terjadi (lihat HariLibur::sudahTerjadi()). --}}
+{{-- Menampilkan halaman detail satu aturan Hari Libur, beserta tombol Edit (tampil selagi belum sepenuhnya terjadi,
+lihat HariLibur::sudahTerjadi()) dan Hapus (tampil hanya selagi masih boleh dihapus, lihat HariLibur::bisaDihapus()). --}}
 @extends('layouts.app')
 @section('title', 'Detail Hari Libur')
 
 @section('content')
 <x-page-header title="Detail Hari Libur" subtitle="Rincian data aturan hari libur"
     :breadcrumb="[['label' => 'Presensi'], ['label' => 'Hari Libur', 'url' => route('hari-libur.index')], ['label' => 'Detail']]">
-    {{-- Membatasi tampilan tombol hapus/edit hanya selagi hari libur ini belum sepenuhnya terjadi; yang sudah terjadi hanya bisa dilihat detailnya. --}}
+    {{-- Menampilkan tombol Edit selagi hari libur ini belum sepenuhnya terjadi (termasuk saat sedang berjalan,
+    karena tanggal akhirnya masih boleh diubah - lihat hari-libur-form.blade.php). Tombol Hapus hanya ditampilkan
+    apabila baris ini boleh dihapus (lihat HariLibur::bisaDihapus()): aturan yang sedang berjalan tidak boleh
+    dihapus meski masih boleh diedit. --}}
     @if(! $item->sudahTerjadi())
         <x-slot name="action">
             <div class="flex items-center gap-3">
-                <form method="POST" action="{{ route('hari-libur.destroy', $item) }}" class="js-confirm-delete"
-                    data-confirm-text="Data hari libur ini akan dihapus. Rekap presensi karyawan yang sudah tercatat tidak akan berubah.">
-                    @csrf @method('DELETE')
-                    <button type="submit" class="border border-error text-error font-semibold px-6 py-2.5 rounded-lg hover:bg-error-container transition-all flex items-center gap-2">
-                        <span class="material-symbols-outlined text-lg">delete</span> Hapus
-                    </button>
-                </form>
+                @if($item->bisaDihapus())
+                    <form method="POST" action="{{ route('hari-libur.destroy', $item) }}" class="js-confirm-delete"
+                        data-confirm-text="Data hari libur ini akan dihapus. Rekap presensi bulanan karyawan akan berubah.">
+                        @csrf @method('DELETE')
+                        <button type="submit" class="border border-error text-error font-semibold px-6 py-2.5 rounded-lg hover:bg-error-container transition-all flex items-center gap-2">
+                            <span class="material-symbols-outlined text-lg">delete</span> Hapus
+                        </button>
+                    </form>
+                @endif
                 <a href="{{ route('hari-libur.edit', $item) }}" class="bg-primary-container text-on-primary-container font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
                     <span class="material-symbols-outlined text-lg">edit</span> Edit
                 </a>
@@ -98,15 +104,26 @@
         </div>
     @endif
 
-    {{-- Menampilkan pemberitahuan di baris paling bawah ketika hari libur ini sudah sepenuhnya terjadi, sehingga tidak lagi dapat diubah/dihapus. --}}
+    {{-- Menampilkan pemberitahuan di baris paling bawah sesuai status periode hari libur ini:
+    - Sudah sepenuhnya terjadi/berakhir: tidak dapat diedit maupun dihapus sama sekali.
+    - Sedang berjalan (kedua pola): hanya tanggal akhirnya yang boleh diubah dan tidak boleh dihapus,
+      karena sebagian tanggal dalam periode ini sudah terekap di Rekap Presensi. --}}
     @if($item->sudahTerjadi())
-        <div class="flex items-start gap-3 bg-surface-container text-on-surface-variant rounded-xl p-4 mt-6">
+        <div class="flex items-start gap-3 bg-tertiary-container/40 text-on-tertiary-container rounded-xl p-4 mt-6">
             <span class="material-symbols-outlined text-xl shrink-0">info</span>
             <div>
                 <p class="text-body-md font-semibold mb-1">Informasi</p>
-                <p class="text-body-md">Hari libur ini sudah terjadi, sehingga tidak dapat diedit dan dihapus.</p>
+                <p class="text-body-md">
+                    @if($item->isHariMingguan())
+                        Periode ini sudah berakhir, sehingga tidak dapat diedit dan dihapus.
+                    @else
+                        Hari libur ini sudah terjadi, sehingga tidak dapat diedit dan dihapus.
+                    @endif
+                </p>
             </div>
         </div>
+    @elseif($item->sedangBerjalan())
+
     @endif
 
     <div class="flex items-center justify-end mt-6 pt-6 border-t border-outline-variant/20">

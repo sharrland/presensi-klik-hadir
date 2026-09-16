@@ -8,6 +8,7 @@ use App\Support\SearchTerm;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
@@ -168,9 +169,21 @@ class HariLiburController extends Controller
     }
 
     // Menangani proses pembaruan data Hari Libur setelah data tervalidasi, termasuk pengecekan duplikat (mengecualikan baris ini sendiri) dan riwayat data yang pernah dihapus. Ditolak apabila hari libur ini sudah sepenuhnya terjadi (hanya bisa dilihat detailnya).
+    // Untuk aturan yang periodenya sudah mulai berjalan (lihat HariLibur::sedangBerjalan()) - berlaku untuk kedua
+    // pola - hanya Jenis Libur, Keterangan, dan tanggal akhirnya saja (Tanggal Selesai untuk pola Tanggal
+    // Tertentu, Sampai Tanggal untuk pola Hari Mingguan) yang boleh diubah; field lain (Karyawan, Pola Libur,
+    // Hari Libur, Mulai Berlaku/Tanggal Mulai) diabaikan sepenuhnya di sisi server (bukan sekadar disembunyikan
+    // di form) karena sebagian tanggal dalam periode ini sudah terekap di Rekap Presensi.
+    // Tanggal akhir yang baru wajib mulai dari hari ini ke depan (tidak boleh mundur ke masa lalu, supaya bagian
+    // periode yang sudah lewat dan sudah terekap tidak ikut berubah), dan tetap dicek terhadap aturan aktif lain
+    // yang beririsan agar tidak menimbulkan duplikat/ambiguitas jenis libur pada Rekap Presensi.
     public function update(Request $request, HariLibur $hari_libur): RedirectResponse
     {
         abort_if($hari_libur->sudahTerjadi(), 403, 'Data hari libur yang sudah terjadi tidak dapat diubah.');
+
+        if ($hari_libur->sedangBerjalan()) {
+            return $this->updateSedangBerjalan($request, $hari_libur);
+        }
 
         $data = $this->validasi($request, $hari_libur);
 
@@ -184,22 +197,116 @@ class HariLiburController extends Controller
         return redirect()->route('hari-libur.index');
     }
 
-    // Menghapus satu aturan Hari Libur. Ditolak apabila hari libur ini sudah sepenuhnya terjadi (hanya bisa
-    // dilihat detailnya). Penghapusan ini soft delete (data tidak benar-benar hilang dari database), sehingga:
-    // (1) riwayat presensi yang sudah tercatat tidak berubah, dan Rekap Presensi bulan yang sudah berlalu tetap menampilkan
-    //     tanggal ini sebagai "Libur" meski dihapus di sini, disengaja maupun tidak sengaja (lihat HariLibur::daftarUntukTermasukTerhapus);
-    // (2) apabila admin menambahkan lagi hari libur pada tanggal yang sama nantinya, sistem masih bisa mendeteksi riwayatnya.
+    // Menangani pembaruan KHUSUS untuk aturan Hari Libur yang periodenya sudah sedang berjalan (lihat
+    // HariLibur::sedangBerjalan()): hanya Jenis Libur, Keterangan, dan tanggal akhirnya yang boleh diubah,
+    // dengan batas bawah hari ini (bukan tanggal_mulai) khusus untuk tanggal akhir, supaya bagian periode yang
+    // sudah lewat dan sudah terekap di Rekap Presensi tidak ikut berubah, dan tetap dicek terhadap aturan aktif
+    // lain yang beririsan agar tidak menimbulkan duplikat/ambiguitas jenis libur. Field-field lain (karyawan,
+    // pola libur, hari, tanggal mulai/mulai berlaku) TIDAK diproses sama sekali di sini, apa pun isi
+    // request-nya, sehingga tidak bisa diubah lewat jalur mana pun selama kondisi ini.
+    private function updateSedangBerjalan(Request $request, HariLibur $hariLibur): RedirectResponse
+    {
+        $hariIni = Carbon::today()->toDateString();
+
+        // Menangani pola Hari Mingguan: field akhirnya "Sampai Tanggal", bersifat opsional (kosong berarti
+        // pola berlaku terus-menerus tanpa batas akhir).
+        if ($hariLibur->isHariMingguan()) {
+            $validated = $request->validate([
+                'jenis_libur' => ['required', Rule::in(self::JENIS)],
+                'keterangan' => ['nullable', 'string', 'max:255'],
+                'sampai_tanggal' => ['nullable', 'date', "after_or_equal:{$hariIni}"],
+            ]);
+            $tanggalAkhirBaru = $validated['sampai_tanggal'] ?? null;
+
+            // Menolak apabila periode hasil perpanjangan/pemendekan ini beririsan dengan aturan Hari Mingguan
+            // aktif lain (hari yang sama, cakupan karyawan yang sama/silang) - lihat Temuan #2 laporan pengujian
+            // sebelumnya, agar tidak muncul ambiguitas jenis libur baru akibat perubahan ini.
+            $duplikat = HariLibur::duplikatHariAktif(
+                $hariLibur->id_karyawan,
+                $hariLibur->daftar_hari_mingguan ?? [],
+                $hariLibur->tanggal_mulai->toDateString(),
+                $tanggalAkhirBaru,
+                $hariLibur->id_libur
+            );
+            if ($duplikat) {
+                throw ValidationException::withMessages([
+                    'sampai_tanggal' => [$this->pesanDuplikatHari($duplikat, $hariLibur->tanggal_mulai->toDateString(), $tanggalAkhirBaru)],
+                ]);
+            }
+
+            $hariLibur->update([
+                'jenis_libur' => $validated['jenis_libur'],
+                'keterangan' => $validated['keterangan'] ?? null,
+                'tanggal_selesai' => $tanggalAkhirBaru,
+                'tipe_akhir_berulang' => $tanggalAkhirBaru ? 'pilih_tanggal' : 'tidak_ditentukan',
+            ]);
+
+            Toast::success('Hari libur berhasil diperbarui.');
+
+            return redirect()->route('hari-libur.index');
+        }
+
+        // Menangani pola Tanggal Tertentu: field akhirnya "Tanggal Selesai", bersifat wajib diisi (pola ini
+        // selalu memiliki rentang tanggal yang jelas, tidak mengenal "berlaku terus-menerus").
+        $validated = $request->validate([
+            'jenis_libur' => ['required', Rule::in(self::JENIS)],
+            'keterangan' => ['nullable', 'string', 'max:255'],
+            'tanggal_selesai' => ['required', 'date', "after_or_equal:{$hariIni}"],
+        ]);
+        $tanggalSelesaiBaru = $validated['tanggal_selesai'];
+
+        // Menolak apabila rentang hasil perpanjangan/pemendekan ini beririsan dengan aturan Tanggal Tertentu
+        // aktif lain (cakupan karyawan yang sama/silang), dengan alasan yang sama seperti di atas.
+        $duplikatAktif = HariLibur::duplikatTanggalAktif(
+            $hariLibur->id_karyawan,
+            $hariLibur->tanggal_mulai->toDateString(),
+            $tanggalSelesaiBaru,
+            $hariLibur->id_libur
+        );
+        if ($duplikatAktif) {
+            $keteranganCakupan = $duplikatAktif->id_karyawan === null
+                ? 'berlaku untuk semua karyawan'
+                : 'khusus untuk karyawan ini';
+
+            throw ValidationException::withMessages([
+                'tanggal_selesai' => ["Data hari libur dengan jenis {$duplikatAktif->jenis_libur} ({$keteranganCakupan}) pada tanggal tersebut sudah ada."],
+            ]);
+        }
+
+        $hariLibur->update([
+            'jenis_libur' => $validated['jenis_libur'],
+            'keterangan' => $validated['keterangan'] ?? null,
+            'tanggal_selesai' => $tanggalSelesaiBaru,
+        ]);
+
+        Toast::success('Hari libur berhasil diperbarui.');
+
+        return redirect()->route('hari-libur.index');
+    }
+
+    // Menghapus satu aturan Hari Libur. HANYA BOLEH dihapus selama BELUM TERJADI SAMA SEKALI (belum mulai
+    // berjalan - lihat HariLibur::bisaDihapus()); ditolak baik untuk yang sudah sepenuhnya terjadi maupun yang
+    // sedang berjalan. Penghapusan ini soft delete (data tidak benar-benar hilang dari database, sehingga
+    // riwayatnya masih bisa dideteksi lewat HariLibur::riwayatTanggalTerhapus() apabila admin menambahkan lagi
+    // hari libur pada tanggal yang sama nantinya), NAMUN karena baris ini belum pernah mulai berjalan sama
+    // sekali, penghapusannya bersih: tidak ada satu pun tanggalnya yang sudah terekap sebagai Libur di Rekap
+    // Presensi, sehingga begitu dihapus, Rekap Presensi bulan terkait langsung tidak lagi menampilkan status
+    // Libur untuk tanggal-tanggal tsb (lihat HariLibur::cariCocokDenganTanggal(), yang selalu mengabaikan data
+    // yang sudah dihapus tanpa pengecualian).
     public function destroy(HariLibur $hari_libur): RedirectResponse
     {
         abort_if($hari_libur->sudahTerjadi(), 403, 'Data hari libur yang sudah terjadi tidak dapat dihapus.');
+        abort_if($hari_libur->sedangBerjalan(), 403, 'Periode hari libur yang sudah berjalan tidak dapat dihapus. Ubah tanggal akhirnya (Tanggal Selesai/Sampai Tanggal) apabila ingin mengakhirinya lebih awal.');
 
         // Menghapus (soft delete) data Hari Libur dari database.
         $hari_libur->delete();
 
-        // Menampilkan pesan sukses sekaligus menegaskan bahwa riwayat presensi (termasuk Rekap Presensi) tidak ikut berubah.
-        Toast::success('Hari libur berhasil dihapus. Riwayat presensi dan Rekap Presensi yang sudah tercatat tidak berubah.');
+        // Menampilkan pesan sukses sekaligus menegaskan bahwa rekap presensi bulanan kini bersih (tidak ada status Libur untuk periode ini).
+        Toast::success('Hari libur berhasil dihapus. Rekap Presensi bulanan tidak lagi menampilkan status Libur untuk periode ini.');
 
-        return back();
+        // Mengarahkan kembali ke halaman daftar Hari Libur (bukan back()), supaya admin selalu kembali ke
+        // halaman navbar Hari Libur setelah penghapusan berhasil, terlepas dari halaman asal request ini.
+        return redirect()->route('hari-libur.index');
     }
 
     // Memvalidasi data form Hari Libur sesuai pola yang dipilih (Tanggal Tertentu atau Hari Mingguan), mengecek duplikat/irisan
@@ -208,18 +315,25 @@ class HariLiburController extends Controller
     private function validasi(Request $request, ?HariLibur $hariLibur = null): array
     {
         // Memastikan data valid sesuai pola libur yang dipilih: pola Tanggal Tertentu mewajibkan rentang tanggal, pola Hari Mingguan mewajibkan karyawan, daftar hari, dan tanggal mulai berlaku. Sampai Tanggal untuk pola Hari Mingguan bersifat opsional: jika kosong, pola berlaku terus-menerus tanpa batas akhir.
+        // Tanggal Mulai/Mulai Berlaku WAJIB setelah hari ini ('after:today'): validasi ini dipakai bersama oleh
+        // store() (data baru) dan update() untuk baris yang masih "belum terjadi" (lihat HariLibur::validasi()
+        // hanya dipanggil pada kedua jalur tsb, TIDAK pada updateSedangBerjalan()), sehingga sebuah Hari Libur
+        // tidak akan pernah bisa dibuat/diedit langsung menjadi berstatus "sedang terjadi" atau "sudah terjadi" -
+        // begitu tersimpan, baris itu terjamin masih "belum terjadi" dan karenanya masih bisa diedit/dihapus
+        // penuh. Tanpa batas ini, admin bisa salah ketik tanggal mulai ke masa lalu dan baris tsb langsung
+        // terkunci permanen (tidak bisa diedit/dihapus lagi - lihat HariLiburController::edit()/update()/destroy()).
         $validated = $request->validate([
             'id_karyawan' => ['nullable', 'exists:karyawan,id_karyawan'],
             'pola_libur' => ['required', Rule::in(array_keys(self::POLA))],
             'jenis_libur' => ['required', Rule::in(self::JENIS)],
             'keterangan' => ['nullable', 'string', 'max:255'],
 
-            'tanggal_mulai' => ['required_if:pola_libur,tanggal_tertentu', 'nullable', 'date'],
+            'tanggal_mulai' => ['required_if:pola_libur,tanggal_tertentu', 'nullable', 'date', 'after:today'],
             'tanggal_selesai' => ['required_if:pola_libur,tanggal_tertentu', 'nullable', 'date', 'after_or_equal:tanggal_mulai'],
 
             'hari_libur' => ['required_if:pola_libur,hari_mingguan', 'array', 'min:1'],
             'hari_libur.*' => [Rule::in(array_keys(HariLibur::HARI))],
-            'mulai_berlaku' => ['required_if:pola_libur,hari_mingguan', 'nullable', 'date'],
+            'mulai_berlaku' => ['required_if:pola_libur,hari_mingguan', 'nullable', 'date', 'after:today'],
             'sampai_tanggal' => ['nullable', 'date', 'after_or_equal:mulai_berlaku'],
         ]);
 
@@ -241,6 +355,16 @@ class HariLiburController extends Controller
             if ($duplikat) {
                 throw ValidationException::withMessages([
                     'hari_libur' => [$this->pesanDuplikatHari($duplikat, $mulaiBerlaku, $sampaiTanggal)],
+                ]);
+            }
+
+            // Menolak apabila periode ini (pada hari-hari yang dipilih) akan menindih data presensi kehadiran
+            // yang sudah terjadi (tanggal sudah lewat atau hari ini) - Hari Libur tidak boleh menimpa riwayat
+            // presensi yang sudah tercatat menjadi status Libur secara retroaktif.
+            $presensiTertindih = HariLibur::presensiTertindihHari($idKaryawan, $daftarHari, $mulaiBerlaku, $sampaiTanggal);
+            if ($presensiTertindih) {
+                throw ValidationException::withMessages([
+                    'mulai_berlaku' => ["Tidak dapat disimpan: sudah ada data presensi kehadiran pada {$presensiTertindih->tanggal->translatedFormat('d M Y')} yang akan tertindih oleh hari libur ini."],
                 ]);
             }
 
@@ -277,6 +401,16 @@ class HariLiburController extends Controller
 
             throw ValidationException::withMessages([
                 'tanggal_mulai' => ["Data hari libur dengan jenis {$duplikatAktif->jenis_libur} ({$keteranganCakupan}) pada tanggal tersebut sudah ada."],
+            ]);
+        }
+
+        // Menolak apabila rentang ini akan menindih data presensi kehadiran yang sudah terjadi (tanggal sudah
+        // lewat atau hari ini) - Hari Libur tidak boleh menimpa riwayat presensi yang sudah tercatat menjadi
+        // status Libur secara retroaktif.
+        $presensiTertindih = HariLibur::presensiTertindihTanggal($idKaryawan, $mulai, $selesai);
+        if ($presensiTertindih) {
+            throw ValidationException::withMessages([
+                'tanggal_mulai' => ["Tidak dapat disimpan: sudah ada data presensi kehadiran pada {$presensiTertindih->tanggal->translatedFormat('d M Y')} yang akan tertindih oleh hari libur ini."],
             ]);
         }
 

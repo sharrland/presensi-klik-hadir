@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use App\Models\Presensi;
 
 class HariLibur extends Model
 {
@@ -63,68 +64,93 @@ class HariLibur extends Model
         return static::where(fn ($q) => $q->whereNull('id_karyawan')->orWhere('id_karyawan', $karyawan->id_karyawan))->get();
     }
 
-    // Mengambil daftar Hari Libur untuk karyawan tertentu TERMASUK yang sudah dihapus (soft delete).
-    // Dipakai khusus oleh Rekap Presensi, agar rekap bulan yang sudah berlalu tidak berubah walau
-    // data Hari Libur yang menandainya kemudian terhapus (disengaja maupun tidak sengaja).
-    public static function daftarUntukTermasukTerhapus(Karyawan $karyawan): Collection
-    {
-        return static::withTrashed()
-            ->where(fn ($q) => $q->whereNull('id_karyawan')->orWhere('id_karyawan', $karyawan->id_karyawan))
-            ->get();
-    }
-
     // Menentukan apakah suatu tanggal termasuk hari libur, baik berdasarkan pola Tanggal Tertentu maupun pola Hari Mingguan, dari daftar libur yang berlaku.
     public static function cocokDenganTanggal(Carbon $tanggal, Collection $daftarLibur): bool
     {
         return self::cariCocokDenganTanggal($tanggal, $daftarLibur) !== null;
     }
 
+    // Menentukan urutan prioritas jenis libur, dipakai oleh cariCocokDenganTanggal() ketika pada tanggal yang
+    // sama terdapat LEBIH DARI SATU jenis libur yang cocok (baik dari pola yang sama maupun pola berbeda).
+    // Nilai lebih kecil = lebih diprioritaskan. Urutan: Nasional > Operasional > Khusus > Lainnya > Rutin.
+    //
+    // CATATAN PERUBAHAN ATURAN: sejak versi ini, pengecekan duplikat/irisan pada HariLiburController::validasi()
+    // HANYA dilakukan pada masing-masing pola libur (sesama Tanggal Tertentu, atau sesama Hari Mingguan) - TIDAK
+    // LAGI lintas pola. Akibatnya, aturan pola Tanggal Tertentu dan pola Hari Mingguan kini BISA beririsan pada
+    // tanggal yang sama tanpa ditolak saat disimpan, sehingga Rekap Presensi bulanan memerlukan aturan prioritas
+    // jenis untuk menentukan satu jenis libur mana yang ditampilkan.
+    private const PRIORITAS_JENIS = [
+        'Nasional' => 1,
+        'Operasional' => 2,
+        'Khusus' => 3,
+        'Lainnya' => 4,
+        'Rutin' => 5,
+    ];
+
     // Mencari data Hari Libur (baik pola Tanggal Tertentu maupun Hari Mingguan) dari daftar libur yang berlaku, yang cocok dengan
     // tanggal yang diberikan, atau null apabila tidak ada yang cocok. Dipakai ketika detail hari libur yang cocok perlu ditampilkan
     // (mis. jenis libur untuk tooltip Rekap Presensi), bukan sekadar status cocok/tidaknya seperti cocokDenganTanggal().
-    // Apabila pada tanggal yang sama terdapat lebih dari satu jenis libur yang cocok, pola Tanggal Tertentu SELALU
-    // diprioritaskan atas pola Hari Mingguan (mis. libur nasional pada tanggal tertentu mengalahkan libur rutin mingguan
-    // yang kebetulan jatuh di tanggal yang sama) - karena itu, pola Tanggal Tertentu diperiksa lebih dulu di seluruh
-    // daftar sebelum pola Hari Mingguan diperiksa, terlepas dari urutan aslinya di $daftarLibur.
+    // Apabila pada tanggal yang sama terdapat lebih dari satu jenis libur yang cocok (dari pola apa pun, karena
+    // duplikat/irisan kini hanya dicek pada masing-masing pola - lihat PRIORITAS_JENIS di atas), yang ditampilkan
+    // adalah yang jenis liburnya PALING PRIORITAS menurut PRIORITAS_JENIS, terlepas dari pola maupun urutan
+    // aslinya di $daftarLibur.
+    //
+    // CATATAN PERUBAHAN ATURAN: sebelumnya method ini (lewat HariLibur::daftarUntukTermasukTerhapus()) tetap
+    // memakai data yang sudah dihapus (soft delete) untuk tanggal yang sudah lewat, supaya Rekap Presensi bulan
+    // yang sudah berlalu "tetap tercatat" walau Hari Libur-nya kemudian dihapus. Aturan itu sudah DIHAPUS karena
+    // tumpang tindih dengan aturan hapus/edit Hari Libur yang baru (lihat HariLibur::bisaDihapus() dan
+    // HariLiburController): sebuah Hari Libur HANYA BISA dihapus selama BELUM TERJADI (belum mulai berjalan sama
+    // sekali), sehingga tidak pernah ada tanggal yang sudah lewat/terekap yang perlu "diselamatkan". Begitu Hari
+    // Libur yang belum terjadi dihapus, tanggal-tanggalnya harus langsung berhenti dianggap Libur di Rekap
+    // Presensi (rekap bersih, tidak ada status Libur) - karena itu data yang sudah dihapus (trashed) di sini
+    // SELALU diabaikan, tanpa pengecualian tanggal lewat/akan datang.
     public static function cariCocokDenganTanggal(Carbon $tanggal, Collection $daftarLibur): ?self
     {
-        // Tahap pertama: mencari kecocokan pola Tanggal Tertentu terlebih dahulu, karena pola ini lebih prioritas.
-        foreach ($daftarLibur as $lib) {
-            if ($lib->pola_libur === 'hari_mingguan') {
-                continue;
-            }
+        $daftarLibur = $daftarLibur->reject(fn (self $lib) => $lib->trashed())->values();
 
-            // Menangani kondisi ketika pola libur yang diperiksa berupa rentang Tanggal Tertentu.
-            if ($lib->tanggal_mulai && $lib->tanggal_selesai
-                && $tanggal->betweenIncluded($lib->tanggal_mulai, $lib->tanggal_selesai)) {
-                return $lib;
-            }
+        // Mengumpulkan seluruh baris (pola apa pun) yang cocok dengan tanggal ini.
+        $cocok = $daftarLibur->filter(fn (self $lib) => self::cocokTunggal($lib, $tanggal));
+
+        if ($cocok->isEmpty()) {
+            return null;
         }
 
-        // Tahap kedua: baru mencari kecocokan pola Hari Mingguan apabila tidak ada pola Tanggal Tertentu yang cocok.
-        foreach ($daftarLibur as $lib) {
-            if ($lib->pola_libur !== 'hari_mingguan') {
-                continue;
-            }
+        // Mengurutkan berdasarkan prioritas jenis lalu mengambil yang paling prioritas; sortBy() bersifat stabil
+        // sehingga apabila jenisnya sama, urutan asli di $daftarLibur tetap dipertahankan.
+        return $cocok->sortBy(fn (self $lib) => self::PRIORITAS_JENIS[$lib->jenis_libur] ?? 99)->first();
+    }
 
-            $slug = self::HARI_ISO_SLUG[$tanggal->dayOfWeekIso] ?? null;
-            // Memastikan hari pada tanggal yang diperiksa termasuk dalam daftar hari mingguan yang dipilih sebelum dianggap cocok.
-            if (! $slug || ! in_array($slug, $lib->daftar_hari_mingguan ?? [], true)) {
-                continue;
-            }
-            // Memastikan tanggal yang diperiksa sudah melewati tanggal mulai berlakunya pola mingguan ini.
-            if ($lib->tanggal_mulai && $tanggal->lt($lib->tanggal_mulai)) {
-                continue;
-            }
-            // Memastikan tanggal yang diperiksa belum melewati batas akhir berulang, khusus untuk tipe akhir "pilih_tanggal".
-            if ($lib->tipe_akhir_berulang === 'pilih_tanggal' && $lib->tanggal_selesai && $tanggal->gt($lib->tanggal_selesai)) {
-                continue;
-            }
-
-            return $lib;
+    // Menentukan apakah satu baris Hari Libur ($lib), pola apa pun (Tanggal Tertentu maupun Hari Mingguan), cocok
+    // dengan tanggal tertentu. Dipakai oleh cariCocokDenganTanggal() di atas.
+    private static function cocokTunggal(self $lib, Carbon $tanggal): bool
+    {
+        if ($lib->pola_libur === 'hari_mingguan') {
+            return self::cocokHariMingguanTunggal($lib, $tanggal);
         }
 
-        return null;
+        return $lib->tanggal_mulai && $lib->tanggal_selesai
+            && $tanggal->betweenIncluded($lib->tanggal_mulai, $lib->tanggal_selesai);
+    }
+
+    // Menentukan apakah satu baris Hari Libur pola Hari Mingguan ($lib) cocok dengan tanggal tertentu. Dipakai
+    // oleh cocokTunggal() di atas, supaya logika pencocokan pola Hari Mingguan tetap satu sumber kebenaran.
+    private static function cocokHariMingguanTunggal(self $lib, Carbon $tanggal): bool
+    {
+        $slug = self::HARI_ISO_SLUG[$tanggal->dayOfWeekIso] ?? null;
+        // Memastikan hari pada tanggal yang diperiksa termasuk dalam daftar hari mingguan yang dipilih sebelum dianggap cocok.
+        if (! $slug || ! in_array($slug, $lib->daftar_hari_mingguan ?? [], true)) {
+            return false;
+        }
+        // Memastikan tanggal yang diperiksa sudah melewati tanggal mulai berlakunya pola mingguan ini.
+        if ($lib->tanggal_mulai && $tanggal->lt($lib->tanggal_mulai)) {
+            return false;
+        }
+        // Memastikan tanggal yang diperiksa belum melewati batas akhir berulang, khusus untuk tipe akhir "pilih_tanggal".
+        if ($lib->tipe_akhir_berulang === 'pilih_tanggal' && $lib->tanggal_selesai && $tanggal->gt($lib->tanggal_selesai)) {
+            return false;
+        }
+
+        return true;
     }
 
     // Menentukan apakah pola libur pada baris ini berjenis Hari Mingguan.
@@ -184,6 +210,31 @@ class HariLibur extends Model
         }
 
         return $this->tanggal_selesai !== null && $this->tanggal_selesai->lt(Carbon::today());
+    }
+
+    // Menentukan apakah aturan Hari Libur ini SUDAH MULAI BERJALAN (tanggal_mulai sudah lewat atau hari ini)
+    // namun BELUM sepenuhnya berakhir (lihat sudahTerjadi()). Berlaku untuk KEDUA pola:
+    // - Pola Tanggal Tertentu: kondisi ini terjadi saat hari ini berada di antara tanggal_mulai dan
+    //   tanggal_selesai (mis. libur beberapa hari yang sedang berlangsung, atau hari terakhir libur satu-hari).
+    // - Pola Hari Mingguan: kondisi ini terjadi saat mulai berlaku sudah lewat namun belum ada batas akhir
+    //   yang sudah lewat pula.
+    // Pada kondisi ini sebagian tanggal dalam periode ini sudah terekap di Rekap Presensi, sehingga hanya
+    // Tanggal Selesai/Sampai Tanggal yang boleh diubah (lihat HariLiburController::update()) dan baris ini
+    // tidak boleh dihapus (lihat bisaDihapus()).
+    public function sedangBerjalan(): bool
+    {
+        return $this->tanggal_mulai !== null
+            && $this->tanggal_mulai->lte(Carbon::today())
+            && ! $this->sudahTerjadi();
+    }
+
+    // Menentukan apakah aturan Hari Libur ini boleh dihapus. Berlaku untuk kedua pola: baris ini boleh dihapus
+    // selama BELUM DIMULAI SAMA SEKALI (tanggal_mulai masih di masa depan, atau kosong). Begitu periodenya
+    // sudah mulai berjalan (sedangBerjalan()) atau sudah berakhir (sudahTerjadi()), baris ini tidak boleh
+    // dihapus lagi karena sebagian tanggalnya sudah terekap di Rekap Presensi.
+    public function bisaDihapus(): bool
+    {
+        return ! $this->sudahTerjadi() && ! $this->sedangBerjalan();
     }
 
     // Menerapkan filter cakupan karyawan untuk pengecekan DUPLIKAT, MELIPUTI cakupan silang (lihat Temuan #2
@@ -261,5 +312,50 @@ class HariLibur extends Model
 
                 return $mulaiBeririsan && $selesaiBeririsan;
             });
+    }
+
+    // Mencari data Presensi (kehadiran) yang SUDAH TERJADI (tanggalnya sudah lewat atau hari ini) yang akan
+    // tertindih oleh periode Hari Libur pola Tanggal Tertentu yang diberikan, dalam cakupan karyawan yang sesuai
+    // ($idKaryawan null berarti Hari Libur UMUM, sehingga dicek terhadap data presensi SEMUA karyawan; $idKaryawan
+    // diisi berarti Hari Libur SPESIFIK, hanya dicek terhadap data presensi karyawan tsb). Dipakai untuk menolak
+    // penyimpanan/pembaruan Hari Libur yang akan menimpa riwayat presensi yang sudah tercatat menjadi status
+    // Libur, karena tanggal tsb sudah benar-benar terjadi (karyawan sudah/seharusnya presensi pada hari itu).
+    public static function presensiTertindihTanggal(?int $idKaryawan, string $mulai, string $selesai): ?Presensi
+    {
+        $hariIni = Carbon::today()->toDateString();
+
+        return Presensi::whereBetween('tanggal', [$mulai, $selesai])
+            ->where('tanggal', '<=', $hariIni)
+            ->when($idKaryawan, fn (Builder $q) => $q->where('id_karyawan', $idKaryawan))
+            ->orderBy('tanggal')
+            ->first();
+    }
+
+    // Versi presensiTertindihTanggal() di atas untuk pola Hari Mingguan: hanya tanggal yang harinya termasuk
+    // $daftarHari, berada dalam rentang mulai berlaku s.d. sampai tanggal (atau hari ini apabila tanpa batas
+    // akhir/batas akhirnya masih di masa depan), DAN sudah terjadi (sudah lewat atau hari ini) yang diperiksa.
+    public static function presensiTertindihHari(?int $idKaryawan, array $daftarHari, string $mulaiBerlaku, ?string $sampaiTanggal): ?Presensi
+    {
+        $hariIni = Carbon::today()->toDateString();
+        $batasAkhirDicek = ($sampaiTanggal && $sampaiTanggal < $hariIni) ? $sampaiTanggal : $hariIni;
+
+        if ($mulaiBerlaku > $batasAkhirDicek) {
+            return null;
+        }
+
+        $isoTerpilih = collect($daftarHari)
+            ->map(fn ($slug) => array_search($slug, self::HARI_ISO_SLUG, true))
+            ->filter()
+            ->values()
+            ->all();
+        if (empty($isoTerpilih)) {
+            return null;
+        }
+
+        return Presensi::whereBetween('tanggal', [$mulaiBerlaku, $batasAkhirDicek])
+            ->when($idKaryawan, fn (Builder $q) => $q->where('id_karyawan', $idKaryawan))
+            ->orderBy('tanggal')
+            ->get()
+            ->first(fn (Presensi $p) => in_array($p->tanggal->dayOfWeekIso, $isoTerpilih, true));
     }
 }

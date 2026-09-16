@@ -570,11 +570,13 @@ class LaporanController extends Controller
     }
 
     // Mengambil daftar Hari Libur yang berlaku untuk karyawan ini, baik yang berlaku umum maupun khusus untuknya.
-    // Sengaja menyertakan data yang sudah dihapus (soft delete) supaya Rekap Presensi bulan yang sudah berlalu tidak
-    // berubah walau data Hari Libur yang menandainya kemudian terhapus, disengaja maupun tidak sengaja.
+    // Hanya menyertakan data yang MASIH AKTIF (belum dihapus): sebuah Hari Libur hanya bisa dihapus selama belum
+    // pernah terjadi sama sekali (lihat HariLibur::bisaDihapus()), sehingga begitu dihapus, Rekap Presensi harus
+    // langsung berhenti menampilkan status Libur untuk tanggal-tanggalnya (rekap bersih, tanpa perlu
+    // menyertakan data yang sudah dihapus di sini).
     private function daftarLibur(Karyawan $karyawan): Collection
     {
-        return HariLibur::daftarUntukTermasukTerhapus($karyawan);
+        return HariLibur::daftarUntuk($karyawan);
     }
 
     // Mencari data Hari Libur yang cocok dengan suatu tanggal bagi karyawan ini, berdasarkan pola Tanggal Tertentu maupun Hari Mingguan yang berlaku, atau null apabila bukan hari libur.

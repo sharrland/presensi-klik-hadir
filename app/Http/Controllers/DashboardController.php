@@ -375,6 +375,23 @@ class DashboardController extends Controller
             $presensiIndex[$p->id_karyawan . '|' . $p->tanggal->toDateString()] = $p;
         }
 
+        // Menyertakan seluruh karyawan AKTIF ke leaderboard tepat waktu dengan jumlah 0 apabila belum memiliki
+        // satu pun presensi Hadir pada periode ini (dihitung realtime dari data presensi di atas, bukan dari
+        // cache). Tanpa ini, karyawan yang belum pernah presensi Hadir sama sekali tidak akan pernah muncul di
+        // leaderboard - padahal admin memerlukan Top 5 Presensi Terbaik tetap terisi hingga 5 baris selama
+        // jumlah karyawan aktif mencukupi, termasuk karyawan yang baru saja ditambahkan (otomatis bernilai 0
+        // tepat waktu) apabila jumlah karyawan yang sudah memiliki presensi Hadir masih kurang dari 5.
+        $namaKaryawanAktif = Karyawan::with('user')
+            ->whereHas('user', fn ($q) => $q->where('status', 'aktif'))
+            ->get()
+            ->map(fn (Karyawan $k) => $k->user->nama ?? null)
+            ->filter();
+        foreach ($namaKaryawanAktif as $nama) {
+            if (! $tepatWaktuPerKaryawan->has($nama)) {
+                $tepatWaktuPerKaryawan[$nama] = 0;
+            }
+        }
+
         // Menghitung jumlah kejadian pengajuan Lembur yang sudah Disetujui dan benar-benar terealisasi (karyawan tercatat presensi pulang pada tanggal lembur tsb) pada periode ini, dihitung per kejadian bukan per karyawan unik.
         $lemburTerealisasi = Izin::where('jenis', 'Lembur')
             ->where('status', 'Disetujui')

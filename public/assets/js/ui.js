@@ -185,3 +185,74 @@ document.addEventListener('alpine:init', () => {
         },
     }));
 });
+
+// Menerapkan mask otomatis "Jam:Menit" pada semua input jam manual berformat teks (bukan
+// <input type="time"> atau dropdown), yaitu field Jam Masuk/Pulang Shift, Jam Mulai/Selesai
+// Izin, Mulai/Selesai Lembur, dan Jam Masuk/Pulang pada koreksi presensi. Field-field ini
+// dikenali lewat atribut pattern jam yang sama, jadi tidak perlu penanda class tambahan di
+// tiap halaman. Digit yang diketik mengisi bagian jam dahulu (maks. 2 digit), lalu otomatis
+// lanjut mengisi bagian menit (maks. 2 digit), dengan ':' selalu berada di antara keduanya.
+// Contoh urutan mengetik: '' -> ':' -> '1:' -> '10:' -> '10:0' -> '10:00'.
+(function () {
+    const SELECTOR = 'input[pattern="([01][0-9]|2[0-3]):[0-5][0-9]"]';
+
+    // Mengambil digit murni (maks. 4 digit) dari nilai input saat ini, mengabaikan ':' dan karakter lain.
+    function digitsFromValue(value) {
+        return (value || '').replace(/\D/g, '').slice(0, 4);
+    }
+
+    // Menampilkan hasil format ke input, lalu menempatkan kursor secara wajar: selama bagian
+    // menit belum diisi sama sekali, kursor diletakkan tepat SEBELUM ':' (siap melanjutkan
+    // mengisi/menimpa bagian jam), bukan di paling akhir teks (yang berarti melewati ':').
+    // Begitu bagian menit sudah mulai diisi, kursor mengikuti akhir digit menit yang diketik.
+    function setValue(el, digits) {
+        digits = digits.slice(0, 4);
+        const jam = digits.slice(0, 2);
+        const menit = digits.slice(2, 4);
+        el.value = jam + ':' + menit;
+
+        const posisi = menit.length === 0 ? jam.length : jam.length + 1 + menit.length;
+        el.setSelectionRange(posisi, posisi);
+    }
+
+    // Menampilkan ':' sebagai kondisi awal begitu field kosong difokus, sebagai penanda pola Jam:Menit.
+    document.addEventListener('focusin', (e) => {
+        const el = e.target;
+        if (el.matches && el.matches(SELECTOR) && el.value === '') {
+            setValue(el, '');
+        }
+    });
+
+    // Mengosongkan kembali field yang ditinggalkan dalam keadaan hanya berisi ':' (tidak ada digit yang diisi),
+    // supaya tidak tersimpan sebagai nilai ':' dan placeholder tampil kembali.
+    document.addEventListener('focusout', (e) => {
+        const el = e.target;
+        if (el.matches && el.matches(SELECTOR) && el.value === ':') {
+            el.value = '';
+        }
+    });
+
+    // Mengendalikan penuh setiap perubahan ketikan/paste/hapus pada field jam, supaya ':' tidak
+    // pernah bisa terhapus/tersisip sendiri secara tidak sengaja dan posisi jam/menit selalu konsisten.
+    document.addEventListener('beforeinput', (e) => {
+        const el = e.target;
+        if (!(el.matches && el.matches(SELECTOR))) return;
+        e.preventDefault();
+
+        const semuaTerpilih = el.value.length > 0 && el.selectionStart === 0 && el.selectionEnd === el.value.length;
+        let digits = digitsFromValue(el.value);
+
+        if (e.inputType === 'insertText' || e.inputType === 'insertFromPaste' || e.inputType === 'insertCompositionText') {
+            if (semuaTerpilih) digits = '';
+            const tambahan = (e.data || '').replace(/\D/g, '');
+            digits = (digits + tambahan).slice(0, 4);
+        } else if (e.inputType && e.inputType.indexOf('delete') === 0) {
+            digits = semuaTerpilih ? '' : digits.slice(0, -1);
+        } else {
+            // Jenis input lain (mis. undo/redo riwayat browser) dibiarkan memakai perilaku bawaan.
+            return;
+        }
+
+        setValue(el, digits);
+    });
+})();

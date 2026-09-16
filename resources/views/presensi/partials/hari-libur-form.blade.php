@@ -6,7 +6,100 @@
     $sampaiTanggalAwal = old('sampai_tanggal', $item && $item->isHariMingguan() ? $item->tanggal_selesai?->toDateString() : null);
     $hariTerpilih = old('hari_libur', $item?->daftar_hari_mingguan ?? []);
     $jenisTerpilih = old('jenis_libur', $item?->jenis_libur);
+    // Menentukan apakah form ini sedang menampilkan data (pola apa pun) yang periodenya sudah mulai berjalan
+    // (lihat HariLibur::sedangBerjalan()). Pada kondisi ini hanya Jenis Libur, Keterangan, dan tanggal akhirnya
+    // yang boleh diubah - field lain (Karyawan, Pola Libur, Hari Libur, Mulai Berlaku/Tanggal Mulai) ditampilkan
+    // sebagai teks saja (tidak bisa diedit) karena sebagian tanggal periode ini sudah terekap di Rekap Presensi.
+    // Validasi/pembaruan field yang dikunci ini juga diabaikan di sisi server
+    // (lihat HariLiburController::updateSedangBerjalan()), sehingga tampilan read-only ini semata-mata untuk
+    // kejelasan antarmuka.
+    $kunciSebagian = $item?->sedangBerjalan() ?? false;
+    $tanggalSelesaiAwal = old('tanggal_selesai', $item && ! $item->isHariMingguan() ? $item->tanggal_selesai?->toDateString() : null);
 @endphp
+
+@if($kunciSebagian)
+    {{-- Menampilkan mode kunci sebagian: seluruh field ditampilkan sebagai teks, kecuali tanggal akhirnya
+    (Sampai Tanggal untuk pola Hari Mingguan, Tanggal Selesai untuk pola Tanggal Tertentu) yang tetap bisa diedit. --}}
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <div>
+            <label class="block text-body-md font-semibold mb-1.5">Jenis Libur <span class="text-error">*</span></label>
+            <select name="jenis_libur" required class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus @error('jenis_libur') border-error @enderror">
+                <option value="">Pilih Jenis Libur</option>
+                @foreach($jenisList as $j)
+                    <option value="{{ $j }}" @selected($jenisTerpilih === $j)>{{ $j }}</option>
+                @endforeach
+            </select>
+            @error('jenis_libur')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
+        </div>
+        <div>
+            <label class="block text-body-md font-semibold mb-1.5">Karyawan</label>
+            <p class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container text-body-md text-on-surface-variant">
+                {{ $item->id_karyawan ? ($item->karyawan->user->nama ?? 'Karyawan Dihapus') : 'Semua Karyawan' }}
+            </p>
+        </div>
+        <div>
+            <label class="block text-body-md font-semibold mb-1.5">Pola Libur</label>
+            <p class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container text-body-md text-on-surface-variant">{{ $polaList[$item->pola_libur] ?? $item->pola_libur }}</p>
+        </div>
+
+        @if($item->isHariMingguan())
+            {{-- Pola Hari Mingguan: Hari Libur & Mulai Berlaku dikunci, Sampai Tanggal tetap bisa diedit (opsional). --}}
+            <div>
+                <label class="block text-body-md font-semibold mb-1.5">Hari Libur</label>
+                <p class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container text-body-md text-on-surface-variant">
+                    {{ collect($item->daftar_hari_mingguan ?? [])->map(fn ($h) => \App\Models\HariLibur::HARI[$h] ?? $h)->implode(', ') }}
+                </p>
+            </div>
+            <div>
+                <label class="block text-body-md font-semibold mb-1.5">Mulai Berlaku</label>
+                <p class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container text-body-md text-on-surface-variant">{{ $item->tanggal_mulai?->translatedFormat('d M Y') }}</p>
+            </div>
+            <div>
+                <label class="block text-body-md font-semibold mb-1.5">Sampai Tanggal</label>
+                <input type="date" name="sampai_tanggal" value="{{ $sampaiTanggalAwal }}" min="{{ now()->toDateString() }}"
+                    class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus @error('sampai_tanggal') border-error @enderror">
+                <p class="text-caption text-on-surface-variant mt-1">Kosongkan agar pola libur berlaku terus-menerus tanpa batas akhir.</p>
+                @error('sampai_tanggal')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
+            </div>
+        @else
+            {{-- Pola Tanggal Tertentu: Tanggal Mulai dikunci, Tanggal Selesai tetap bisa diedit (wajib diisi). --}}
+            <div>
+                <label class="block text-body-md font-semibold mb-1.5">Tanggal Mulai</label>
+                <p class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container text-body-md text-on-surface-variant">{{ $item->tanggal_mulai?->translatedFormat('d M Y') }}</p>
+            </div>
+            <div>
+                <label class="block text-body-md font-semibold mb-1.5">Tanggal Selesai <span class="text-error">*</span></label>
+                <input type="date" name="tanggal_selesai" value="{{ $tanggalSelesaiAwal }}" min="{{ now()->toDateString() }}" required
+                    class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus @error('tanggal_selesai') border-error @enderror">
+                @error('tanggal_selesai')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
+            </div>
+        @endif
+
+        {{-- Keterangan: untuk pola Tanggal Tertentu ditampilkan di samping kanan Tanggal Selesai (satu baris
+        yang sama, karena hanya ada 5 field di atas sehingga field ini otomatis mengisi kolom kanan yang kosong
+        pada baris terakhir). Untuk pola Hari Mingguan tetap memenuhi 2 kolom (md:col-span-2) karena jumlah field
+        di atas genap, sehingga field ini akan selalu mengisi baris barunya sendiri. --}}
+        <div class="{{ $item->isHariMingguan() ? 'md:col-span-2' : '' }}">
+            <label class="block text-body-md font-semibold mb-1.5">Keterangan</label>
+            <input type="text" name="keterangan" maxlength="255" value="{{ old('keterangan', $item->keterangan) }}" placeholder="Contoh: Libur mingguan rutin, cuti bersama Idul Fitri, dsb."
+                class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus @error('keterangan') border-error @enderror">
+            @error('keterangan')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
+        </div>
+    </div>
+
+    {{-- Menjelaskan kepada admin field mana saja yang masih bisa diubah pada kondisi ini (periode sudah mulai berjalan). --}}
+    <div class="flex items-start gap-3 bg-tertiary-container/40 text-on-tertiary-container rounded-xl p-4 mt-5">
+        <span class="material-symbols-outlined text-xl shrink-0">info</span>
+        <div>
+            <p class="text-body-md font-semibold mb-1">Informasi</p>
+            @if($item->isHariMingguan())
+                <p class="text-body-md">Periode sudah berjalan. Beberapa data tidak dapat diubah. Rekap presensi akan menyesuaikan perubahan data.</p>
+            @else
+                <p class="text-body-md">Periode sudah berjalan. Beberapa data tidak dapat diubah. Rekap presensi akan menyesuaikan perubahan data.</p>
+            @endif
+        </div>
+    </div>
+@else
 {{-- Grid 2-kolom dengan urutan field yang menyesuaikan kondisi x-show. Field tersembunyi otomatis dilewati agar susunan baris tetap rapi.--}}
 <div x-data="hariLiburForm('{{ $polaAwal }}')" class="grid grid-cols-1 md:grid-cols-2 gap-5">
     {{-- Menyediakan input Jenis Libur dan Karyawan, selalu tampil di baris pertama. Karyawan wajib dipilih (boleh "Semua Karyawan") khusus untuk pola Berdasarkan Hari. --}}
@@ -49,6 +142,7 @@
     <div x-show="isTanggalTertentu" x-cloak>
         <label class="block text-body-md font-semibold mb-1.5">Tanggal Mulai <span class="text-error">*</span></label>
         <input type="date" name="tanggal_mulai" value="{{ old('tanggal_mulai', !$item || !$item->isHariMingguan() ? $item?->tanggal_mulai?->toDateString() : null) }}"
+            min="{{ now()->addDay()->toDateString() }}"
             x-bind:required="isTanggalTertentu"
             class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus @error('tanggal_mulai') border-error @enderror">
         @error('tanggal_mulai')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
@@ -79,6 +173,7 @@
     <div x-show="isHariMingguan" x-cloak>
         <label class="block text-body-md font-semibold mb-1.5">Mulai Berlaku <span class="text-error">*</span></label>
         <input type="date" name="mulai_berlaku" value="{{ $mulaiBerlakuAwal }}"
+            min="{{ now()->addDay()->toDateString() }}"
             x-bind:required="isHariMingguan"
             class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus @error('mulai_berlaku') border-error @enderror">
         @error('mulai_berlaku')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
@@ -130,3 +225,4 @@
     })();
 </script>
 @enderror
+@endif
