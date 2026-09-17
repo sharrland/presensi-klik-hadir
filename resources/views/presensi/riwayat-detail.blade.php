@@ -183,12 +183,15 @@
                         </button>
                         <div x-show="previewFotoMasuk" x-cloak @keydown.escape.window="previewFotoMasuk = false" @click.self="previewFotoMasuk = false"
                             class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                            <div class="relative max-w-2xl w-full">
-                                <button type="button" @click="previewFotoMasuk = false" title="Tutup"
-                                    class="absolute -top-11 right-0 w-9 h-9 rounded-full bg-surface-container-lowest hover:bg-surface-container flex items-center justify-center">
-                                    <span class="material-symbols-outlined">close</span>
-                                </button>
-                                <img src="{{ route('presensi.foto', [$presensi, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-full h-auto rounded-2xl">
+                            <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
+                                <div class="flex items-center justify-between gap-4 mb-3">
+                                    <p class="text-body-md font-semibold">Foto Presensi Masuk</p>
+                                    <button type="button" @click="previewFotoMasuk = false" title="Tutup"
+                                        class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
+                                        <span class="material-symbols-outlined">close</span>
+                                    </button>
+                                </div>
+                                <img src="{{ route('presensi.foto', [$presensi, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-full h-auto rounded-xl">
                             </div>
                         </div>
                     </div>
@@ -230,12 +233,15 @@
                         </button>
                         <div x-show="previewFotoPulang" x-cloak @keydown.escape.window="previewFotoPulang = false" @click.self="previewFotoPulang = false"
                             class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                            <div class="relative max-w-2xl w-full">
-                                <button type="button" @click="previewFotoPulang = false" title="Tutup"
-                                    class="absolute -top-11 right-0 w-9 h-9 rounded-full bg-surface-container-lowest hover:bg-surface-container flex items-center justify-center">
-                                    <span class="material-symbols-outlined">close</span>
-                                </button>
-                                <img src="{{ route('presensi.foto', [$presensi, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-full h-auto rounded-2xl">
+                            <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
+                                <div class="flex items-center justify-between gap-4 mb-3">
+                                    <p class="text-body-md font-semibold">Foto Presensi Pulang</p>
+                                    <button type="button" @click="previewFotoPulang = false" title="Tutup"
+                                        class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
+                                        <span class="material-symbols-outlined">close</span>
+                                    </button>
+                                </div>
+                                <img src="{{ route('presensi.foto', [$presensi, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-full h-auto rounded-xl">
                             </div>
                         </div>
                     </div>
