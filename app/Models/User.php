@@ -27,16 +27,4 @@ class User extends Model
     {
         return $this->hasOne(Karyawan::class, 'id_user', 'id_user');
     }
-
-    // Menentukan apakah akun user ini memiliki hak akses sebagai admin.
-    public function isAdmin(): bool
-    {
-        return $this->role === 'admin';
-    }
-
-    // Menentukan apakah akun user ini memiliki hak akses sebagai karyawan.
-    public function isKaryawan(): bool
-    {
-        return $this->role === 'karyawan';
-    }
 }

@@ -86,13 +86,6 @@ class LiburMendadak
         return $hasil;
     }
 
-    // Menentukan apakah satu tanggal tertentu (dalam rentang pengajuan $izin) termasuk yang
-    // terdampak Libur Mendadak untuk pengajuan tsb.
-    public static function tanggalIniTerdampak(Izin $izin, Carbon $tanggal, Collection $daftarLibur): bool
-    {
-        return self::tanggalTerdampak($izin, $daftarLibur)->contains(fn ($t) => $t['tanggal']->isSameDay($tanggal));
-    }
-
     // Menyusun kalimat informasi "Libur Mendadak" untuk satu pengajuan, dikelompokkan per jenis
     // libur yang berbeda (mis. beberapa tanggal libur Nasional digabung jadi satu kalimat, terpisah
     // dari kalimat untuk libur Cuti Bersama), atau null apabila tidak ada tanggal yang terdampak

@@ -53,8 +53,13 @@ class HariLiburController extends Controller
                     $q2->where('keterangan', 'like', $likeTerm)
                         ->orWhereHas('karyawan.user', fn ($q3) => $q3->where('nama', 'like', $likeTerm));
 
-                    // Menangani pencocokan kata kunci terhadap frasa "Semua Karyawan", untuk baris libur yang berlaku umum (id_karyawan kosong).
-                    if ($term !== '' && str_contains('semua karyawan', mb_strtolower($term))) {
+                    // Menangani pencocokan kata kunci terhadap frasa "Semua Karyawan", untuk baris libur yang
+                    // berlaku umum (id_karyawan kosong). Panjang kata kunci dibatasi minimal 3 karakter untuk
+                    // mengurangi false-positive: sebelumnya str_contains() dijalankan tanpa batas panjang,
+                    // sehingga kata kunci pendek generik (mis. huruf tunggal "a"/"u"/"s") ikut mencocokkan SEMUA
+                    // baris libur umum meski tidak relevan dengan yang dicari admin (lihat Temuan W4 laporan
+                    // pengujian).
+                    if (mb_strlen($term) >= 3 && str_contains('semua karyawan', mb_strtolower($term))) {
                         $q2->orWhereNull('id_karyawan');
                     }
 
@@ -414,8 +419,19 @@ class HariLiburController extends Controller
             ]);
         }
 
-        // Mengecek riwayat data yang pernah dipakai pada tanggal ini lalu dihapus, untuk ditampilkan sebagai informasi (tidak menolak penyimpanan).
+        // Mengecek riwayat data yang pernah dipakai pada tanggal ini lalu dihapus. Sebelumnya penemuan ini hanya
+        // ditampilkan sebagai info tanpa pernah benar-benar meminta konfirmasi admin (dialog "Tanggal ini pernah
+        // digunakan" pada partial form sebelumnya adalah TAMPILAN MATI: tidak ada validasi server yang memicu
+        // key error 'konfirmasi_tanggal' dan input 'konfirmasi_duplikat' tidak pernah dibaca - lihat Temuan W1
+        // laporan pengujian). Sekarang benar-benar ditolak dulu (memicu dialog konfirmasi di sisi form) SELAMA
+        // admin belum menekan "Ya, tetap simpan" (yang mengisi konfirmasi_duplikat='1' lalu mengirim ulang form);
+        // begitu dikonfirmasi, penyimpanan tetap dilanjutkan disertai info riwayat tsb seperti semula.
         $riwayatTerhapus = HariLibur::riwayatTanggalTerhapus($idKaryawan, $mulai, $selesai);
+        if ($riwayatTerhapus && $request->input('konfirmasi_duplikat') !== '1') {
+            throw ValidationException::withMessages([
+                'konfirmasi_tanggal' => ["Data hari libur pada tanggal tersebut pernah digunakan dan telah dihapus. Jenis libur: {$riwayatTerhapus->jenis_libur}."],
+            ]);
+        }
         if ($riwayatTerhapus) {
             session()->flash(
                 'info_riwayat_libur',

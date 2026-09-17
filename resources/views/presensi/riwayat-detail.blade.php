@@ -267,14 +267,23 @@
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">
                     Status
-                    @if($sedangBerlangsung)
-                        <span class="text-primary">(Sedang Berlangsung)</span>
-                    @else
-                        <span class="text-on-surface-variant/70">(Status Akhir)</span>
+                    {{-- Label "(Sedang Berlangsung)"/"(Status Akhir)" hanya relevan saat ada status presensi
+                         utama yang ditampilkan - disembunyikan untuk baris Sebagian Hari yang tanggalnya
+                         belum tiba (lihat PresensiController::dataDetailPresensi()). --}}
+                    @if($statusTampilan)
+                        @if($sedangBerlangsung)
+                            <span class="text-primary">(Sedang Berlangsung)</span>
+                        @else
+                            <span class="text-on-surface-variant/70">(Status Akhir)</span>
+                        @endif
                     @endif
                 </p>
                 <div class="flex flex-wrap items-center gap-1.5">
-                    <x-status-presensi :status="$statusTampilan" />
+                    {{-- Badge status utama disembunyikan (null) untuk baris "jaga-jaga" Sebagian Hari yang
+                         tanggal presensinya belum tiba - hanya badge Sebagian Hari di bawah yang tampil. --}}
+                    @if($statusTampilan)
+                        <x-status-presensi :status="$statusTampilan" />
+                    @endif
                     {{-- Menampilkan badge kedua ketika ada izin durasi "Jam" (beberapa jam) yang disetujui
                          untuk tanggal ini, ditampilkan BERDAMPINGAN dengan status utama (Hadir/Terlambat/dst),
                          bukan menggantikannya. Contoh: "Terlambat" + "Izin Sebagian Hari" tampil bersamaan. --}}

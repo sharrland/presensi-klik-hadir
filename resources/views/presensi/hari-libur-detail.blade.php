@@ -112,18 +112,18 @@ lihat HariLibur::sudahTerjadi()) dan Hapus (tampil hanya selagi masih boleh diha
         <div class="flex items-start gap-3 bg-tertiary-container/40 text-on-tertiary-container rounded-xl p-4 mt-6">
             <span class="material-symbols-outlined text-xl shrink-0">info</span>
             <div>
-                <p class="text-body-md font-semibold mb-1">Informasi</p>
-                <p class="text-body-md">
-                    @if($item->isHariMingguan())
-                        Periode ini sudah berakhir, sehingga tidak dapat diedit dan dihapus.
-                    @else
-                        Hari libur ini sudah terjadi, sehingga tidak dapat diedit dan dihapus.
-                    @endif
-                </p>
+                <p class="text-body-md font-semibold mb-1">Hari libur sudah terjadi</p>
+                <p class="text-body-md">Data tidak dapat diedit dan dihapus.</p>
             </div>
         </div>
     @elseif($item->sedangBerjalan())
-
+        <div class="flex items-start gap-3 bg-tertiary-container/40 text-on-tertiary-container rounded-xl p-4 mt-6">
+            <span class="material-symbols-outlined text-xl shrink-0">info</span>
+            <div>
+                <p class="text-body-md font-semibold mb-1">Hari libur sedang terjadi</p>
+                <p class="text-body-md">Beberapa data hanya bisa diedit.</p>
+            </div>
+        </div>
     @endif
 
     <div class="flex items-center justify-end mt-6 pt-6 border-t border-outline-variant/20">

@@ -167,7 +167,7 @@ class PresensiService
         $libur = HariLibur::cariCocokDenganTanggal($acuan, HariLibur::daftarUntuk($karyawan));
         if ($libur) {
             return $libur->isHariMingguan()
-                ? "Hari ini merupakan hari libur {$libur->jenis_libur}. Anda tidak perlu melakukan presensi."
+                ? "Hari ini termasuk jadwal libur mingguan {$libur->jenis_libur}. Anda tidak perlu melakukan presensi."
                 : "Hari ini merupakan hari libur {$libur->jenis_libur}. Anda tidak perlu melakukan presensi.";
         }
 
@@ -205,7 +205,7 @@ class PresensiService
     }
 
     // Menentukan apakah karyawan memiliki pengajuan Izin/Sakit berdurasi "Jam" yang SUDAH DISETUJUI untuk shift-day ini, dan waktu sekarang sudah mencapai jam_mulai pengajuan tsb dikurangi buffer_akhir shift, sehingga presensi pulang dapat dibuka mengikuti jadwal izin (bukan jam pulang shift biasa).
-    // Mengikuti KONSEP AJUAN SAKIT/IZIN (AJ2): hanya berlaku untuk kondisi "Jam selesai ajuan = jam pulang shift"
+    // Mengikuti KONSEP AJUAN SAKIT/IZIN: hanya berlaku untuk kondisi "Jam selesai ajuan = jam pulang shift"
     // (izin berlangsung sampai akhir shift, karyawan tidak kembali bekerja lagi hari itu), sehingga presensi pulang
     // sudah bisa dibuka sejak jam_mulai izin dikurangi buffer_akhir, tanpa perlu menunggu sampai mendekati
     // jam_selesai/jam pulang shift. Untuk kondisi "Durasi jam dalam rentang shift" (izin berakhir SEBELUM jam
@@ -281,10 +281,10 @@ class PresensiService
     }
 
     // Mengambil pengajuan Izin/Sakit berdurasi "Jam" yang sudah Disetujui untuk shift-day ini dan jam_selesai-nya
-    // sama dengan (atau setelah) jam pulang shift, yaitu kondisi "Jam selesai ajuan = jam pulang shift" (AJ2).
+    // sama dengan (atau setelah) jam pulang shift, yaitu kondisi "Jam selesai ajuan = jam pulang shift".
     // Dipakai untuk menyusun pesan penantian presensi pulang (sebelum jendela buffer_akhir tercapai) yang mengacu
     // pada jam_mulai izin (bukan jam_selesai), konsisten dengan sedangDalamIzinJamDisetujui() yang juga memakai
-    // jam_mulai untuk menentukan kapan tombol Presensi Pulang mulai tampil pada kondisi AJ2 ini.
+    // jam_mulai untuk menentukan kapan tombol Presensi Pulang mulai tampil pada kondisi ini.
     public function izinJamSampaiAkhirShiftDisetujui(Karyawan $karyawan, ?Presensi $presensi = null): ?Izin
     {
         $acuan = $this->tanggalAcuan($karyawan->shift, Carbon::now());
@@ -466,6 +466,13 @@ class PresensiService
     }
 
     // Menyimpan data Presensi Masuk karyawan pada waktu saat ini, sekaligus menentukan status Hadir/Terlambat dan menghitung menit keterlambatan berdasarkan toleransi shift.
+    // Dibungkus transaksi + row lock (lockForUpdate) agar dua permintaan presensi masuk yang terkirim nyaris
+    // bersamaan (mis. double-tap, atau bentrok dengan baris presensi yang sudah lebih dulu ada untuk tanggal ini
+    // - misalnya baris 'Alpha' hasil TandaiAlphaOtomatisJob, atau presensi masuk yang sudah tercatat dari request
+    // sebelumnya) tidak sama-sama lolos saling menimpa data (foto/lokasi/status) satu sama lain sebelum salah
+    // satunya menyimpan. Sebelumnya method ini memakai updateOrCreate() tanpa kunci sama sekali, berbeda dari
+    // presensiPulang() yang sudah lebih dulu diperbaiki untuk kasus serupa - perbaikan konsistensi race
+    // condition, lihat Temuan W5 laporan pengujian.
     public function presensiMasuk(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null): Presensi
     {
         $now = Carbon::now();
@@ -489,10 +496,21 @@ class PresensiService
             $menitTerlambat = $terlambat ? $now->diffInMinutes($jadwal['jam_masuk_target']) : 0;
         }
 
-        // Menyimpan atau memperbarui baris Presensi untuk shift-day ini dengan jam masuk, status kehadiran, foto, dan koordinat lokasi.
-        return Presensi::updateOrCreate(
-            ['id_karyawan' => $karyawan->id_karyawan, 'tanggal' => $acuan->toDateString()],
-            [
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $terlambat, $menitTerlambat, $jadwal) {
+            // Mengunci baris presensi hari ini (jika ada) selama transaksi berlangsung, sehingga request lain yang bersamaan harus menunggu.
+            $presensi = Presensi::where('id_karyawan', $karyawan->id_karyawan)
+                ->whereDate('tanggal', $acuan->toDateString())
+                ->lockForUpdate()
+                ->first();
+
+            // Re-cek di dalam kunci: bila baris ini sudah memiliki jam_masuk (baik dari request lain yang sama-sama
+            // bersamaan lolos gating di controller, maupun dari presensi masuk yang memang sudah tercatat sebelumnya),
+            // batalkan penulisan ulang agar data (foto/lokasi/status/menit terlambat) milik penyimpanan pertama tidak tertimpa.
+            if ($presensi && $presensi->jam_masuk !== null) {
+                return $presensi;
+            }
+
+            $atribut = [
                 'id_shift' => $shift->id_shift,
                 'jam_masuk' => $now,
                 'status' => $terlambat ? 'Terlambat' : 'Hadir',
@@ -503,8 +521,21 @@ class PresensiService
                 // Menyimpan salinan jadwal jam masuk/pulang target shift pada saat presensi terjadi, agar keterangan otomatis pada riwayat lama tidak berubah bila jadwal shift diubah admin di kemudian hari.
                 'jadwal_masuk' => $jadwal['jam_masuk_target'],
                 'jadwal_pulang' => $jadwal['jam_pulang_target'],
-            ]
-        );
+            ];
+
+            // Memperbarui baris presensi yang sudah ada (mis. baris 'Alpha' yang sudah lebih dulu tercatat untuk tanggal ini).
+            if ($presensi) {
+                $presensi->update($atribut);
+
+                return $presensi;
+            }
+
+            // Menyimpan baris Presensi baru untuk shift-day ini dengan jam masuk, status kehadiran, foto, dan koordinat lokasi.
+            return Presensi::create(array_merge($atribut, [
+                'id_karyawan' => $karyawan->id_karyawan,
+                'tanggal' => $acuan->toDateString(),
+            ]));
+        });
     }
 
     // Menyimpan data Presensi Pulang karyawan pada waktu saat ini, termasuk menangani kasus karyawan yang belum pernah presensi masuk.

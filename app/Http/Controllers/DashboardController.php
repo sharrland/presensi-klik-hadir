@@ -102,12 +102,15 @@ class DashboardController extends Controller
             ->orderByDesc('jumlah')
             ->pluck('jumlah', 'nama_jabatan');
 
-        // Menyaring dan mengambil lima karyawan dengan jumlah presensi tepat waktu (status Hadir) terbanyak pada periode ini, dengan dukungan pencarian nama.
+        // Menyaring dan mengambil lima karyawan dengan jumlah presensi tepat waktu (status Hadir) terbanyak pada
+        // periode ini, dengan dukungan pencarian nama. Koleksi ini di-key berdasarkan id_karyawan (BUKAN nama)
+        // sejak perbaikan Temuan W3 laporan pengujian - dua karyawan aktif dengan nama yang sama sebelumnya akan
+        // tergabung jumlah presensinya menjadi satu baris karena koleksi sebelumnya di-key dari nama.
         $qTop = trim((string) $request->input('qtop', ''));
         $topTepatWaktu = $qTop !== ''
-            ? $data['top_tepat_waktu']->filter(fn ($jumlah, $nama) => str_contains(mb_strtolower($nama), mb_strtolower($qTop)))
+            ? $data['top_tepat_waktu']->filter(fn ($row) => str_contains(mb_strtolower($row['nama']), mb_strtolower($qTop)))
             : $data['top_tepat_waktu'];
-        $topTepatWaktu = $topTepatWaktu->sortDesc()->take(5);
+        $topTepatWaktu = $topTepatWaktu->sortByDesc(fn ($row) => $row['jumlah'])->take(5);
 
         // Menentukan kolom dan arah pengurutan tabel Detail Presensi berdasarkan input pengguna, dengan nilai default tanggal menurun.
         $q = trim((string) $request->input('q', ''));
@@ -150,7 +153,7 @@ class DashboardController extends Controller
                 if ($p->jam_pulang && stripos($p->jam_pulang->format('H:i'), $q) !== false) {
                     return true;
                 }
-                if (stripos($p->status_tampilan, $q) !== false) {
+                if (stripos((string) $p->status_tampilan, $q) !== false) {
                     return true;
                 }
                 if (isset($statusLabel[$p->status_tampilan]) && stripos($statusLabel[$p->status_tampilan], $q) !== false) {
@@ -260,9 +263,10 @@ class DashboardController extends Controller
     // konsisten: (1) baris "jaga-jaga" berstatus Izin/Sakit yang jendela presensinya sudah tertutup TANPA karyawan
     // pernah presensi masuk sama sekali ditampilkan sebagai "Alpha" (Tidak Presensi), bukan label mentah Izin/Sakit;
     // (2) baris Izin/Sakit/Cuti sehari penuh yang kini bertepatan dengan Hari Libur yang ditambahkan setelah
-    // pengajuan tsb disetujui ("Libur Mendadak") ditampilkan sebagai "Libur {jenis_libur}"; dan (3) baris yang
-    // punya pengajuan Izin/Sakit durasi "Jam" (Sebagian Hari) yang disetujui pada tanggal yang sama ditampilkan
-    // dengan badge tambahan "Sebagian Hari" berdampingan dengan status utama.
+    // pengajuan tsb disetujui ("Libur Mendadak") ditampilkan sebagai "Libur {jenis_libur}"; (3) baris yang punya
+    // pengajuan Izin/Sakit durasi "Jam" (Sebagian Hari) yang disetujui pada tanggal yang sama ditampilkan dengan
+    // badge tambahan "Sebagian Hari" berdampingan dengan status utama; dan (4) baris "jaga-jaga" Sebagian Hari
+    // yang tanggal presensinya BELUM TIBA menyembunyikan status utama (null) - lihat poin (4) di bawah.
     private function hitungStatusTampilanDetail(Presensi $p, array &$liburMendadakCache): void
     {
         ['status' => $statusTampilan, 'sedang_berlangsung' => $sedangBerlangsung] = $this->presensiService->statusTampilan($p);
@@ -286,6 +290,15 @@ class DashboardController extends Controller
             ->whereDate('tanggal_mulai', $p->tanggal)
             ->latest('id_izin')
             ->first();
+
+        // (4) Menyembunyikan status utama (badge Izin/Sakit mentah) untuk baris "jaga-jaga" Sebagian Hari yang
+        // tanggal presensinya BELUM TIBA - konsisten dengan PresensiController::riwayat()/dataDetailPresensi():
+        // status presensi belum relevan sama sekali sebelum tanggalnya berjalan, jadi hanya badge Sebagian Hari
+        // yang tampil di kolom Status, bukan berdampingan dengan status mentahnya (Izin/Sakit).
+        $isJagaJagaSebagianHari = in_array($p->status, ['Izin', 'Sakit'], true) && $p->jam_masuk === null && $izinJam;
+        if ($isJagaJagaSebagianHari && $p->tanggal->isFuture()) {
+            $statusTampilan = null;
+        }
 
         $p->status_tampilan = $statusTampilan;
         $p->status_sebagian_hari = $izinJam ? "{$izinJam->jenis} Sebagian Hari" : null;
@@ -366,10 +379,29 @@ class DashboardController extends Controller
                 $tally[$unit][$statusEfektif]++;
             }
 
-            // Menambahkan hitungan presensi Hadir per karyawan untuk keperluan leaderboard tepat waktu.
-            if ($statusEfektif === 'Hadir') {
+            // Menambahkan hitungan presensi Hadir per karyawan untuk keperluan leaderboard tepat waktu. Koleksi
+            // ini di-key berdasarkan id_karyawan (BUKAN nama) - lihat Temuan W3 laporan pengujian: sebelumnya
+            // di-key dari nama, sehingga dua karyawan aktif dengan nama yang kebetulan sama akan tergabung
+            // jumlah presensinya menjadi satu baris leaderboard. Hanya karyawan yang BERSTATUS AKTIF SAAT INI
+            // yang dihitung ke leaderboard (konsisten dengan padding 0 di bawah yang juga hanya untuk karyawan
+            // aktif - lihat Temuan B3 laporan pengujian): "Pegawai dengan Presensi Terbaik" dimaksudkan sebagai
+            // cerminan performa karyawan yang MASIH ada saat ini, bukan rekap historis seluruh mantan karyawan.
+            // Statistik lain ($status, $tally di atas) TETAP menghitung seluruh presensi tanpa terkecuali,
+            // karena keduanya memang laporan historis periode tsb, berbeda tujuan dari leaderboard ini.
+            if ($statusEfektif === 'Hadir' && ($p->karyawan->user->status ?? null) === 'aktif') {
                 $nama = $p->karyawan->user->nama ?? 'Karyawan Dihapus';
-                $tepatWaktuPerKaryawan[$nama] = ($tepatWaktuPerKaryawan[$nama] ?? 0) + 1;
+                if ($tepatWaktuPerKaryawan->has($p->id_karyawan)) {
+                    // Menghindari modifikasi bersarang langsung pada elemen Collection (mis.
+                    // $tepatWaktuPerKaryawan[$id]['jumlah']++), karena Collection::offsetGet() tidak
+                    // mengembalikan referensi sehingga PHP akan melempar "Indirect modification of
+                    // overloaded element of Illuminate\Support\Collection has no effect" (dikonversi
+                    // Laravel menjadi ErrorException -> 500). Ambil dulu array-nya, ubah, baru set balik.
+                    $item = $tepatWaktuPerKaryawan[$p->id_karyawan];
+                    $item['jumlah']++;
+                    $tepatWaktuPerKaryawan[$p->id_karyawan] = $item;
+                } else {
+                    $tepatWaktuPerKaryawan[$p->id_karyawan] = ['nama' => $nama, 'jumlah' => 1];
+                }
             }
 
             $presensiIndex[$p->id_karyawan . '|' . $p->tanggal->toDateString()] = $p;
@@ -381,14 +413,12 @@ class DashboardController extends Controller
         // leaderboard - padahal admin memerlukan Top 5 Presensi Terbaik tetap terisi hingga 5 baris selama
         // jumlah karyawan aktif mencukupi, termasuk karyawan yang baru saja ditambahkan (otomatis bernilai 0
         // tepat waktu) apabila jumlah karyawan yang sudah memiliki presensi Hadir masih kurang dari 5.
-        $namaKaryawanAktif = Karyawan::with('user')
+        $karyawanAktif = Karyawan::with('user')
             ->whereHas('user', fn ($q) => $q->where('status', 'aktif'))
-            ->get()
-            ->map(fn (Karyawan $k) => $k->user->nama ?? null)
-            ->filter();
-        foreach ($namaKaryawanAktif as $nama) {
-            if (! $tepatWaktuPerKaryawan->has($nama)) {
-                $tepatWaktuPerKaryawan[$nama] = 0;
+            ->get();
+        foreach ($karyawanAktif as $k) {
+            if (! $tepatWaktuPerKaryawan->has($k->id_karyawan)) {
+                $tepatWaktuPerKaryawan[$k->id_karyawan] = ['nama' => $k->user->nama ?? 'Karyawan Dihapus', 'jumlah' => 0];
             }
         }
 

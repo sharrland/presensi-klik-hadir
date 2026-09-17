@@ -412,6 +412,15 @@ class PresensiController extends Controller
             $p->status_sebagian_hari = $izinJam ? "{$izinJam->jenis} Sebagian Hari" : null;
 
             $p->izin_jam_tampilan = $izinJam;
+
+            // Menyembunyikan status utama (badge Izin/Sakit mentah) untuk baris "jaga-jaga" Sebagian Hari yang
+            // tanggal presensinya BELUM TIBA - konsisten dengan dataDetailPresensi(): status presensi belum
+            // relevan sama sekali sebelum tanggalnya berjalan, jadi hanya badge Sebagian Hari yang tampil di
+            // kolom Status, bukan berdampingan dengan status mentahnya (Izin/Sakit).
+            $isJagaJagaSebagianHari = in_array($p->status, ['Izin', 'Sakit'], true) && $p->jam_masuk === null && $izinJam;
+            if ($isJagaJagaSebagianHari && $p->tanggal->isFuture()) {
+                $p->status_tampilan = null;
+            }
         });
 
         return view('presensi.riwayat', ['presensi' => $presensi, 'role' => $role, 'sort' => $sort, 'dir' => $dir]);
@@ -583,7 +592,22 @@ class PresensiController extends Controller
             $izinJam = $isIzinJamSebagianHari ? $izinTerkait : $this->izinJamDisetujuiUntuk($presensi);
             $statusSebagianHari = $izinJam ? "{$izinJam->jenis} Sebagian Hari" : null;
 
-            $keteranganOtomatis = $this->keteranganPresensiOtomatis($presensi, $jamMasukTarget, $jamPulangTarget, $sedangBerlangsung, $izinJam);
+            // Menangani baris "jaga-jaga" Izin/Sakit Sebagian Hari yang tanggal presensinya BELUM TIBA (mis.
+            // hari ini 17 Sep, ajuan disetujui untuk 19 Sep): status presensi (Hadir/Terlambat/Alpha) maupun
+            // keterangan presensi (kalimat "Tidak presensi masuk", dsb) belum relevan sama sekali karena hari
+            // itu belum berjalan sedikit pun - baru muncul begitu tanggalnya tiba dan karyawan benar-benar
+            // presensi sesuai shift. Sebelum tanggal itu tiba, HANYA status dan keterangan Sebagian Hari
+            // (jam ajuan izin/sakitnya) yang ditampilkan; $statusTampilan sengaja dikosongkan (null) supaya
+            // badge status utama (Izin/Sakit mentah) tidak ikut tampil berdampingan dengan badge Sebagian
+            // Hari, dan $keteranganOtomatis hanya berisi kalimat ajuan izinnya saja tanpa kalimat status
+            // presensi. Begitu tanggalnya sudah berjalan (hari ini atau sudah lewat), perilaku lama tetap
+            // berlaku apa adanya (kalimat status presensi + kalimat izin digabung seperti biasa).
+            if ($isIzinJamSebagianHari && $presensi->tanggal->isFuture()) {
+                $statusTampilan = null;
+                $keteranganOtomatis = $this->kalimatIzinJam($izinJam);
+            } else {
+                $keteranganOtomatis = $this->keteranganPresensiOtomatis($presensi, $jamMasukTarget, $jamPulangTarget, $sedangBerlangsung, $izinJam);
+            }
             $keteranganLembur = $this->keteranganLemburOtomatis($presensi, $sedangBerlangsung);
         }
 
@@ -820,6 +844,21 @@ class PresensiController extends Controller
             ->first();
     }
 
+    // Menyusun kalimat pengajuan izin durasi "Jam" saja (mis. "Sakit mulai dari 08:00 WIB sampai 10:00 WIB"),
+    // tanpa embel-embel kalimat status presensi apa pun - dipakai baik oleh tambahkanKalimatIzinJam() (digabung
+    // dengan kalimat masuk/pulang untuk baris yang tanggalnya sudah berjalan) maupun langsung oleh
+    // dataDetailPresensi() untuk baris "jaga-jaga" Sebagian Hari yang tanggalnya BELUM TIBA (lihat catatan di
+    // dataDetailPresensi()), karena baris tsb tidak boleh ikut menyebut status presensi ("Tidak presensi
+    // masuk", dst) yang belum relevan sama sekali.
+    private function kalimatIzinJam(Izin $izinJam): string
+    {
+        $rentang = $izinJam->rentangJam();
+
+        return $rentang
+            ? "{$izinJam->jenis} mulai dari {$rentang['mulai']} WIB sampai {$rentang['selesai']} WIB"
+            : "{$izinJam->jenis}: " . ($izinJam->alasan ?: 'tidak ada alasan yang dicantumkan');
+    }
+
     // Menggabungkan kalimat keterangan dasar dengan kalimat izin sebagian hari sebagai baris kedua, apabila ada pengajuan izin durasi "Jam" yang relevan; jika tidak ada, kalimat dasar dikembalikan apa adanya.
     private function tambahkanKalimatIzinJam(string $kalimatDasar, ?Izin $izinJam): string
     {
@@ -828,12 +867,7 @@ class PresensiController extends Controller
             return $kalimatDasar;
         }
 
-        $rentang = $izinJam->rentangJam();
-        $kalimatIzin = $rentang
-            ? "{$izinJam->jenis} mulai dari {$rentang['mulai']} WIB sampai {$rentang['selesai']} WIB"
-            : "{$izinJam->jenis}: " . ($izinJam->alasan ?: 'tidak ada alasan yang dicantumkan');
-
-        return "{$kalimatDasar}\n{$kalimatIzin}";
+        return "{$kalimatDasar}\n{$this->kalimatIzinJam($izinJam)}";
     }
 
     // Menyusun bagian "masuk" dari kalimat keterangan otomatis, berdasarkan selisih jam masuk aktual terhadap jadwal target.

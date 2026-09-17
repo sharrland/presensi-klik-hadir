@@ -54,10 +54,4 @@ class Karyawan extends Model
     {
         return $this->hasMany(Izin::class, 'id_karyawan', 'id_karyawan');
     }
-
-    // Mengambil daftar hari libur khusus yang berlaku untuk karyawan ini.
-    public function hariLibur(): HasMany
-    {
-        return $this->hasMany(HariLibur::class, 'id_karyawan', 'id_karyawan');
-    }
 }

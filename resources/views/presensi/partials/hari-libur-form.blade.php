@@ -93,9 +93,9 @@
         <div>
             <p class="text-body-md font-semibold mb-1">Informasi</p>
             @if($item->isHariMingguan())
-                <p class="text-body-md">Periode sudah berjalan. Beberapa data tidak dapat diubah. Rekap presensi akan menyesuaikan perubahan data.</p>
+                <p class="text-body-md">Beberapa data tidak dapat diubah. Rekap presensi akan menyesuaikan perubahan data.</p>
             @else
-                <p class="text-body-md">Periode sudah berjalan. Beberapa data tidak dapat diubah. Rekap presensi akan menyesuaikan perubahan data.</p>
+                <p class="text-body-md">Beberapa data tidak dapat diubah. Rekap presensi akan menyesuaikan perubahan data.</p>
             @endif
         </div>
     </div>

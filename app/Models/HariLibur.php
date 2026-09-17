@@ -159,6 +159,49 @@ class HariLibur extends Model
         return $this->pola_libur === 'hari_mingguan';
     }
 
+    // Memeriksa apakah pada sebagian tanggal yang dicakup baris ini terdapat Hari Libur AKTIF lain (pola apa
+    // pun, cakupan karyawan apa pun) yang jenisnya lebih prioritas sehingga "menang" pada Rekap Presensi (lihat
+    // cariCocokDenganTanggal() dan PRIORITAS_JENIS di atas) - konsekuensi dari penghapusan pengecekan duplikat/
+    // irisan LINTAS POLA (lihat Temuan W6 laporan pengujian): dua baris berpola berbeda kini bisa aktif
+    // bersamaan pada tanggal yang sama tanpa ditolak saat disimpan, sehingga admin perlu diberi tahu apabila
+    // baris ini ternyata "tertutupi" oleh jenis lain pada sebagian tanggalnya. Mengembalikan jenis libur
+    // pemenangnya (string) bila ditemukan, atau null bila tidak ada yang tertutupi.
+    //
+    // CATATAN: ini adalah heuristik peringatan dini untuk membantu admin, BUKAN jaminan mutlak. Untuk
+    // kesederhanaan, pengecekan menyamaratakan seluruh cakupan karyawan (tidak membedakan cakupan spesifik vs
+    // umum secara ketat seperti terapkanCakupanKaryawan()) dan, untuk pola Hari Mingguan tanpa batas akhir,
+    // hanya memeriksa maksimal 90 hari sejak hari ini/tanggal mulai (mana yang lebih akhir) agar tidak memindai
+    // tanpa batas ke masa depan.
+    public function tertutupiJenisLain(): ?string
+    {
+        if ($this->trashed() || ! $this->tanggal_mulai) {
+            return null;
+        }
+
+        $awal = $this->tanggal_mulai->copy()->max(Carbon::today());
+        $batasMaks = $awal->copy()->addDays(90);
+        $akhir = $this->tanggal_selesai ? $this->tanggal_selesai->copy()->min($batasMaks) : $batasMaks;
+
+        if ($awal->gt($akhir)) {
+            return null;
+        }
+
+        $daftarLibur = static::where('id_libur', '!=', $this->id_libur)->get()->push($this);
+
+        for ($tgl = $awal->copy(); $tgl->lte($akhir); $tgl->addDay()) {
+            if (! self::cocokTunggal($this, $tgl)) {
+                continue;
+            }
+
+            $pemenang = self::cariCocokDenganTanggal($tgl, $daftarLibur);
+            if ($pemenang && $pemenang->id_libur !== $this->id_libur) {
+                return $pemenang->jenis_libur;
+            }
+        }
+
+        return null;
+    }
+
     // Menampilkan label ringkas pola libur, berupa rentang tanggal untuk pola Tanggal Tertentu atau daftar nama hari untuk pola Hari Mingguan.
     public function labelPola(): string
     {
@@ -279,8 +322,8 @@ class HariLibur extends Model
     }
 
     // Mencari riwayat data Hari Libur pola Tanggal Tertentu yang SUDAH DIHAPUS namun tanggalnya beririsan dengan rentang yang
-    // diberikan dalam cakupan karyawan yang sama, dipakai untuk menampilkan informasi
-    // riwayat kepada admin tanpa menolak penyimpanan data baru.
+    // diberikan dalam cakupan karyawan yang sama, dipakai untuk meminta konfirmasi admin (bukan penolakan permanen)
+    // sebelum menyimpan data baru pada tanggal yang sama - lihat HariLiburController::validasi().
     public static function riwayatTanggalTerhapus(?int $idKaryawan, string $mulai, string $selesai): ?self
     {
         return self::terapkanIrisanTanggal(static::onlyTrashed(), $idKaryawan, $mulai, $selesai)->first();

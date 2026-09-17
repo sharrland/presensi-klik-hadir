@@ -99,7 +99,11 @@
                             @endif
                         </td>
                         <td class="py-4 px-5">
-                            <x-status-presensi :status="$p->status_tampilan" />
+                            {{-- Badge status utama disembunyikan (null) untuk baris "jaga-jaga" Sebagian Hari yang tanggal
+                                 presensinya belum tiba - lihat PresensiController::riwayat(). --}}
+                            @if($p->status_tampilan)
+                                <x-status-presensi :status="$p->status_tampilan" />
+                            @endif
                             @if($p->status_sebagian_hari ?? null)
                                 <div class="mt-1"><x-status-presensi :status="$p->status_sebagian_hari" /></div>
                             @endif

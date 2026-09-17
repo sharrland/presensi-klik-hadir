@@ -117,11 +117,11 @@
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-outline-variant/20">
-                    @forelse($topTepatWaktu as $nama => $jumlah)
+                    @forelse($topTepatWaktu as $idKaryawan => $row)
                         <tr class="hover:bg-surface-container-low/30">
                             <td class="py-3 px-5 text-on-surface-variant">{{ $loop->iteration }}</td>
-                            <td class="py-3 px-5 font-medium">{{ $nama }}</td>
-                            <td class="py-3 px-5 text-right font-semibold text-success">{{ $jumlah }}</td>
+                            <td class="py-3 px-5 font-medium">{{ $row['nama'] }}</td>
+                            <td class="py-3 px-5 text-right font-semibold text-success">{{ $row['jumlah'] }}</td>
                         </tr>
                     @empty
                         <tr><td colspan="3"><x-empty-state icon="how_to_reg" title="Belum ada data presensi" /></td></tr>
@@ -198,7 +198,11 @@
                                 @endif
                             </td>
                             <td class="py-3 px-5">
-                                <x-status-presensi :status="$p->status_tampilan" />
+                                {{-- Badge status utama disembunyikan (null) untuk baris "jaga-jaga" Sebagian Hari yang tanggal
+                                     presensinya belum tiba - lihat DashboardController::hitungStatusTampilanDetail(). --}}
+                                @if($p->status_tampilan)
+                                    <x-status-presensi :status="$p->status_tampilan" />
+                                @endif
                                 @if($p->status_sebagian_hari ?? null)
                                     <div class="mt-1"><x-status-presensi :status="$p->status_sebagian_hari" /></div>
                                 @endif
