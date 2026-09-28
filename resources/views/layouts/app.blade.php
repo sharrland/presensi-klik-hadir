@@ -12,23 +12,54 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block">
 <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+{{-- Menambahkan query string versi (mtime file) pada URL SETIAP asset LOKAL (bukan CDN pihak
+     ketiga, yang sudah otomatis ter-versi lewat nomor rilisnya sendiri di URL) - sidebar.js,
+     ui.js, presensi.js, app.js, tailwind-config.js, app.css. Tanpa ini, asset() menghasilkan
+     URL yang SELALU SAMA walau isi filenya berubah, sehingga browser boleh saja terus memakai
+     salinan lama dari cache tanpa pernah sadar ada versi baru - persis kerawanan yang sama yang
+     sebelumnya membuat .h-app-sidebar terpaksa didefinisikan ulang inline di bawah (lihat
+     komentarnya). Dampak paling parah dari cache basi pada skrip Alpine (sidebar.js/ui.js) BUKAN
+     sekadar tampilan lama - begitu salah satu skrip ini gagal ter-muat/ter-eksekusi versi
+     terbarunya, Alpine.data('sidebarState'/'searchableSelect') tidak pernah terdaftar, sehingga
+     SELURUH x-data yang bergantung padanya rusak total: tombol (mis. toggle submenu Presensi di
+     sidebar) berhenti merespons klik sama sekali, dan elemen yang seharusnya tersembunyi sampai
+     Alpine memprosesnya (x-cloak/x-show, mis. panel dropdown "Cari bulan/tahun") malah tetap
+     tampil apa adanya sejak halaman dimuat - dua gejala yang justru cocok dengan cache basi. --}}
+@php
+    $assetV = fn (string $path) => asset($path) . '?v=' . (file_exists(public_path($path)) ? filemtime(public_path($path)) : time());
+@endphp
 {{-- Memuat skrip pendaftar komponen Alpine.data() sebelum skrip inti Alpine di bawahnya.
      Skrip Alpine yang dimuat dengan defer akan langsung memanggil start() begitu proses
      loading selesai (tidak menunggu DOMContentLoaded), sehingga pendaftaran Alpine.data()
      yang dimuat setelahnya akan terlambat dan memicu error "X is not defined" pada x-data. --}}
-<script src="{{ asset('assets/js/sidebar.js') }}" defer></script>
+<script src="{{ $assetV('assets/js/sidebar.js') }}" defer></script>
 
-<script src="{{ asset('assets/js/ui.js') }}" defer></script>
-<script src="{{ asset('assets/js/presensi.js') }}" defer></script>
-<script src="{{ asset('assets/js/app.js') }}" defer></script>
-<script src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
-<script src="{{ asset('assets/js/tailwind-config.js') }}"></script>
-<link rel="stylesheet" href="{{ asset('assets/css/app.css') }}">
+<script src="{{ $assetV('assets/js/ui.js') }}" defer></script>
+<script src="{{ $assetV('assets/js/presensi.js') }}" defer></script>
+<script src="{{ $assetV('assets/js/app.js') }}" defer></script>
+{{-- Alpine.js SEKARANG DISAJIKAN LOKAL (bukan dari CDN cdn.jsdelivr.net) memakai file
+     public/assets/js/alpinejs.min.js - salinan identik dari build resmi yang sebelumnya
+     dimuat dari CDN (npm alpinejs@3.17.4, dist/cdn.min.js). Sebelumnya, KALAU koneksi ke
+     cdn.jsdelivr.net gagal/diblokir (firewall kantor/kampus, ad-blocker, DNS bermasalah,
+     dsb), Alpine TIDAK PERNAH ter-load SAMA SEKALI - dan karena Alpine adalah satu-satunya
+     mesin di balik x-data/x-show/x-cloak/@click di SELURUH halaman (termasuk hal sesederhana
+     ikon mata show/hide password di halaman Login, yang x-data-nya inline dan tidak
+     bergantung pada sidebar.js/ui.js sama sekali), kegagalan itu membuat SEMUA fitur
+     interaktif mati total tanpa satu pun baris kode aplikasi yang sebenarnya salah - persis
+     gejala yang terjadi (submenu sidebar tidak merespons klik, ikon mata password hilang,
+     elemen x-cloak yang seharusnya tersembunyi malah tetap tampil). Menyajikannya dari server
+     sendiri menghilangkan sepenuhnya risiko itu, sekaligus mempercepat pemuatan halaman
+     (tidak perlu request tambahan ke domain luar). --}}
+<script src="{{ $assetV('assets/js/alpinejs.min.js') }}" defer></script>
+<script src="{{ $assetV('assets/js/tailwind-config.js') }}"></script>
+<link rel="stylesheet" href="{{ $assetV('assets/css/app.css') }}">
 {{-- Mendefinisikan ulang .h-app-sidebar di sini (bukan hanya di app.css) secara sengaja duplikat: blok
      <style> inline ini SELALU ikut termuat bersama HTML halaman itu sendiri, sehingga aturan tinggi drawer
      mobile ini tidak pernah bergantung pada file app.css eksternal berhasil ter-upload/ter-deploy bersamaan
-     dengan perubahan file ini, ataupun pada browser yang masih meng-cache versi app.css yang lebih lama
-     (file CSS di atas tidak memakai query string versi, jadi rawan tersangkut cache lama setelah deploy).
+     dengan perubahan file ini. app.css di atas SUDAH memakai query string versi ($assetV, lihat komentar
+     di bagian atas <head>) sehingga risiko tersangkut cache lama sudah jauh berkurang, tapi duplikasi
+     inline ini tetap dipertahankan sebagai lapisan pengaman tambahan yang sama sekali tidak bergantung
+     pada file eksternal manapun berhasil dimuat.
      Tanpa aturan tinggi ini, elemen <aside> yang position:fixed tanpa CSS height eksplisit hanya akan
      setinggi kontennya sendiri (shrink-to-fit) alih-alih memenuhi layar, sehingga drawer terlihat berhenti
      di tengah layar dengan area kosong/backdrop gelap di bawahnya - persis seperti yang terjadi ketika
@@ -189,11 +220,27 @@
     </div>
 </aside>
 
-{{-- Menampilkan area konten utama beserta header atas dan footer aplikasi. --}}
-<main class="min-h-screen transition-all duration-200 ml-0" :class="collapsed ? 'lg:ml-sidebar_width_collapsed' : 'lg:ml-sidebar_width'">
-    {{-- Menampilkan header berisi tombol buka menu (mobile), tanggal hari ini, dan informasi akun yang sedang login. --}}
-    <header class="fixed top-0 right-0 left-0 h-16 bg-surface-container-lowest z-30 border-b border-outline-variant/30 shadow-sm transition-all duration-200"
-            :class="collapsed ? 'lg:left-sidebar_width_collapsed lg:w-[calc(100%-80px)]' : 'lg:left-sidebar_width lg:w-[calc(100%-260px)]'">
+{{-- Menampilkan area konten utama beserta header atas dan footer aplikasi.
+     Menggunakan flex flex-col (bukan sekadar block) agar <header> di bawah ini, walau
+     position-nya sticky, tetap ikut dihitung dalam alur normal dokumen oleh flexbox,
+     sehingga ruang yang disediakan untuk header SELALU sama dengan tinggi asli
+     elemennya - lihat penjelasan lengkap pada komentar di <header>. --}}
+<main class="min-h-screen flex flex-col transition-all duration-200 ml-0" :class="collapsed ? 'lg:ml-sidebar_width_collapsed' : 'lg:ml-sidebar_width'">
+    {{-- Menampilkan header berisi tombol buka menu (mobile), tanggal hari ini, dan informasi akun yang sedang login.
+         SENGAJA memakai `sticky top-0`, BUKAN `fixed`. Sebelumnya header memakai `fixed` (dikeluarkan
+         dari alur dokumen) dan konten di bawahnya "dipaksa" turun memakai margin angka tetap (mt-24)
+         yang hanya menerka-nerka tinggi header (h-16 = 64px). Angka tebakan itu gampang meleset -
+         misalnya saat nama/role pengguna yang panjang atau ukuran font browser yang diperbesar membuat
+         header sesungguhnya lebih tinggi dari h-16 - dan begitu meleset, header (yang fixed, tidak
+         didorong siapa pun) akan menimpa/menutupi bagian atas konten halaman.
+         Dengan `sticky` di dalam <main> yang flex-col, header tetap mengambang di atas layar saat
+         discroll (perilaku sama seperti fixed), TAPI ruang untuknya tetap dihitung otomatis oleh
+         browser sesuai tinggi asli elemen - bukan angka tebakan - sehingga konten tidak akan pernah
+         tertimpa berapa pun tinggi header itu berubah nantinya. Sebagai konsekuensinya, header kini
+         otomatis mengikuti lebar <main> (yang sudah punya margin-left sesuai lebar sidebar di atas),
+         sehingga kelas lebar/offset kiri yang sebelumnya harus disinkronkan manual dengan status
+         collapsed sidebar (lg:left-sidebar_width, lg:w-[calc(...)], dst) tidak diperlukan lagi. --}}
+    <header class="sticky top-0 h-16 shrink-0 w-full bg-surface-container-lowest z-30 border-b border-outline-variant/30 shadow-sm transition-all duration-200">
         <div class="flex items-center justify-between w-full px-4 lg:px-container_padding h-full gap-3">
             <button @click="openMobile()" class="lg:hidden shrink-0 w-9 h-9 flex items-center justify-center rounded-lg text-secondary hover:bg-surface-container-high transition-all" title="Buka menu">
                 <span class="material-symbols-outlined">menu</span>
@@ -218,8 +265,12 @@
         </div>
     </header>
 
-    {{-- Menampilkan konten halaman spesifik yang menggunakan layout ini. --}}
-    <div class="pb-6 px-4 lg:px-container_padding max-w-[1600px] mx-auto space-y-card_gap mt-24">
+    {{-- Menampilkan konten halaman spesifik yang menggunakan layout ini.
+         mt-6 di sini murni jarak visual (napas) antara header dan konten, BUKAN kompensasi
+         tinggi header seperti mt-24 sebelumnya - ruang untuk header sendiri sudah otomatis
+         disediakan oleh flexbox (lihat komentar pada <header> di atas), jadi nilai ini aman
+         diubah bebas tanpa risiko konten jadi tertimpa header. --}}
+    <div class="flex-1 w-full pb-6 px-4 lg:px-container_padding max-w-[1600px] mx-auto space-y-card_gap mt-6">
         @yield('content')
     </div>
 

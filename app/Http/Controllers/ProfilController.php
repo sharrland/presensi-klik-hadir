@@ -54,7 +54,7 @@ class ProfilController extends Controller
         // Memastikan password saat ini diisi dan password baru memenuhi panjang minimal 6 dan maksimal 72 karakter (batas efektif enkripsi bcrypt), serta sudah dikonfirmasi.
         $data = $request->validate([
             'current_password' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:6', 'max:72', 'confirmed'],
+            'password' => ['required', 'string', 'min:8', 'max:72', 'confirmed'],
         ]);
 
         // Menangani kondisi ketika password saat ini yang diinput tidak cocok dengan password tersimpan.

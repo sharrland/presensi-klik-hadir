@@ -61,11 +61,19 @@ class PresensiService
         return $presensi !== null && $presensi->jam_pulang !== null;
     }
 
-    // Menentukan apakah status presensi hari ini sudah final (Izin/Sakit/Cuti/Alpha) sehingga karyawan tidak boleh menekan tombol presensi dan menimpa status tsb, kecuali untuk kasus izin berdurasi "Jam".
+    // Menentukan apakah status presensi hari ini sudah final (Izin/Sakit/Cuti) sehingga karyawan tidak boleh menekan tombol presensi dan menimpa status tsb, kecuali untuk kasus izin berdurasi "Jam".
+    // CATATAN: 'Alpha' SENGAJA TIDAK dimasukkan ke daftar status final di sini, berbeda dari Izin/Sakit/Cuti
+    // yang merupakan keputusan admin yang harus dihormati. 'Alpha' hanyalah penanda otomatis sementara
+    // ("belum/tidak presensi masuk", lihat tandaiAlphaTanggal()) yang kini SUDAH bisa tercatat sejak jam
+    // masuk shift terlewati, SELAGI shift-day masih berjalan pada tanggal yang sama - karyawan tetap harus
+    // bisa presensi masuk (walau terlambat) maupun presensi pulang (walau tanpa pernah presensi masuk)
+    // sampai tanggal berganti, bukan langsung terkunci begitu baris 'Alpha' ini tercatat. Lihat juga
+    // bisaPresensiMasuk()/bisaPresensiPulang() dan requirement "tetap bisa presensi pulang walau jam pulang
+    // shift sudah terlewat, sampai tidak berganti hari" pada laporan pengujian.
     public function statusSudahDitentukan(?Presensi $presensi, Karyawan $karyawan): bool
     {
-        // Memastikan baris presensi ada dan berstatus salah satu dari status final (Izin/Sakit/Cuti/Alpha) sebelum dianggap sudah ditentukan.
-        if ($presensi === null || ! in_array($presensi->status, ['Izin', 'Sakit', 'Cuti', 'Alpha'], true)) {
+        // Memastikan baris presensi ada dan berstatus salah satu dari status final (Izin/Sakit/Cuti) sebelum dianggap sudah ditentukan.
+        if ($presensi === null || ! in_array($presensi->status, ['Izin', 'Sakit', 'Cuti'], true)) {
             return false;
         }
 
@@ -473,7 +481,7 @@ class PresensiService
     // satunya menyimpan. Sebelumnya method ini memakai updateOrCreate() tanpa kunci sama sekali, berbeda dari
     // presensiPulang() yang sudah lebih dulu diperbaiki untuk kasus serupa - perbaikan konsistensi race
     // condition, lihat Temuan W5 laporan pengujian.
-    public function presensiMasuk(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null): Presensi
+    public function presensiMasuk(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null, ?string $sumberFoto = null, ?string $hashFoto = null, bool $fotoMirip = false): Presensi
     {
         $now = Carbon::now();
         $shift = $karyawan->shift;
@@ -493,10 +501,14 @@ class PresensiService
         if (($shift->toleransi ?? 0) > 0) {
             $batasHadir = $jadwal['jam_masuk_target']->copy()->addMinutes($shift->toleransi);
             $terlambat = $now->greaterThan($batasHadir);
-            $menitTerlambat = $terlambat ? $now->diffInMinutes($jadwal['jam_masuk_target']) : 0;
+            // Menit terlambat dihitung mulai dari BATAS TOLERANSI ($batasHadir), bukan dari jam masuk target
+            // shift itu sendiri - toleransi adalah masa tenggang yang tidak dihitung sebagai keterlambatan,
+            // jadi begitu batas toleransi terlampaui, hitungan menit terlambat dimulai dari nol lagi di titik
+            // itu (bukan sudah membawa menit toleransi di dalamnya).
+            $menitTerlambat = $terlambat ? $now->diffInMinutes($batasHadir) : 0;
         }
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $terlambat, $menitTerlambat, $jadwal) {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $terlambat, $menitTerlambat, $jadwal) {
             // Mengunci baris presensi hari ini (jika ada) selama transaksi berlangsung, sehingga request lain yang bersamaan harus menunggu.
             $presensi = Presensi::where('id_karyawan', $karyawan->id_karyawan)
                 ->whereDate('tanggal', $acuan->toDateString())
@@ -516,6 +528,14 @@ class PresensiService
                 'status' => $terlambat ? 'Terlambat' : 'Hadir',
                 'menit_terlambat' => $menitTerlambat,
                 'foto_masuk' => $foto,
+                // Menandai asal foto ('kamera' hasil getUserMedia() live, atau 'galeri' hasil pilih file) -
+                // tidak mencegah penyalahgunaan foto galeri, tapi memberi jejak untuk ditinjau admin di
+                // Riwayat Presensi (lihat catatan Temuan #8 pada laporan pengujian).
+                'sumber_foto_masuk' => $sumberFoto,
+                // pHash & penanda kemiripan (khusus foto dari galeri) - lihat App\Support\ImageHash dan
+                // PresensiController::hitungKemiripanFoto().
+                'phash_foto_masuk' => $hashFoto,
+                'foto_masuk_mirip_sebelumnya' => $fotoMirip,
                 'latitude_masuk' => $lat,
                 'longitude_masuk' => $lon,
                 // Menyimpan salinan jadwal jam masuk/pulang target shift pada saat presensi terjadi, agar keterangan otomatis pada riwayat lama tidak berubah bila jadwal shift diubah admin di kemudian hari.
@@ -541,13 +561,13 @@ class PresensiService
     // Menyimpan data Presensi Pulang karyawan pada waktu saat ini, termasuk menangani kasus karyawan yang belum pernah presensi masuk.
     // Dibungkus transaksi + row lock (lockForUpdate) agar dua permintaan presensi pulang yang terkirim nyaris bersamaan tidak sama-sama lolos
     // pengecekan "belum pulang" sebelum salah satunya menyimpan (perbaikan race condition, lihat temuan B9 pada laporan pengujian).
-    public function presensiPulang(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null): Presensi
+    public function presensiPulang(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null, ?string $sumberFoto = null, ?string $hashFoto = null, bool $fotoMirip = false): Presensi
     {
         $now = Carbon::now();
         $shift = $karyawan->shift;
         $acuan = $this->tanggalAcuan($shift, $now);
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon) {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip) {
             // Mengunci baris presensi hari ini (jika ada) selama transaksi berlangsung, sehingga request lain yang bersamaan harus menunggu.
             $presensi = Presensi::where('id_karyawan', $karyawan->id_karyawan)
                 ->whereDate('tanggal', $acuan->toDateString())
@@ -565,6 +585,9 @@ class PresensiService
                 $presensi->update([
                     'jam_pulang' => $now,
                     'foto_pulang' => $foto,
+                    'sumber_foto_pulang' => $sumberFoto,
+                    'phash_foto_pulang' => $hashFoto,
+                    'foto_pulang_mirip_sebelumnya' => $fotoMirip,
                     'latitude_pulang' => $lat,
                     'longitude_pulang' => $lon,
                 ]);
@@ -581,6 +604,9 @@ class PresensiService
                 'menit_terlambat' => 0,
                 'jam_pulang' => $now,
                 'foto_pulang' => $foto,
+                'sumber_foto_pulang' => $sumberFoto,
+                'phash_foto_pulang' => $hashFoto,
+                'foto_pulang_mirip_sebelumnya' => $fotoMirip,
                 'latitude_pulang' => $lat,
                 'longitude_pulang' => $lon,
             ]);
@@ -614,6 +640,13 @@ class PresensiService
     }
 
     // Memproses penandaan Alpha untuk satu tanggal shift terhadap seluruh karyawan aktif yang tanggal masuknya sudah lewat/sama dengan tanggal ini, mengembalikan jumlah karyawan yang baru ditandai pada tanggal tsb.
+    //
+    // Baris 'Alpha' di sini kini dibuat sejak jam masuk shift terlewati (BUKAN menunggu shift berakhir),
+    // supaya karyawan yang belum presensi masuk tetap langsung tercatat di Riwayat Presensi sebagai "sedang
+    // berlangsung" berstatus Tidak Presensi - lihat PresensiService::statusTampilan() yang secara otomatis
+    // menampilkan baris ini sebagai "sedang berlangsung" selama jam pulang target belum lewat, lalu beralih
+    // sendiri menjadi status final begitu shift benar-benar berakhir, TANPA perlu proses terpisah untuk
+    // "menaikkan level" baris ini dari sedang berlangsung ke final.
     private function tandaiAlphaTanggal(Carbon $tanggal, \Illuminate\Support\Collection $karyawanAktif): int
     {
         $ditandai = 0;
@@ -626,8 +659,10 @@ class PresensiService
 
             $jadwal = $this->jadwal($karyawan->shift, $tanggal->copy()->startOfDay());
 
-            // Memastikan jendela presensi masuk shift sudah benar-benar tertutup (melewati jam pulang target) sebelum menandai Alpha.
-            if (Carbon::now()->lessThanOrEqualTo($jadwal['jam_pulang_target'])) {
+            // Memastikan jam masuk shift sudah terlewati sebelum menandai baris "sedang berlangsung, Tidak
+            // Presensi" ini - begitu jam masuk shift tiba tanpa karyawan presensi masuk, baris ini langsung
+            // tercatat (tidak lagi menunggu sampai jam pulang target/shift berakhir seperti sebelumnya).
+            if (Carbon::now()->lessThan($jadwal['jam_masuk_target'])) {
                 continue;
             }
 
@@ -658,13 +693,17 @@ class PresensiService
                 continue;
             }
 
-            // Menyimpan baris Presensi baru berstatus 'Alpha' untuk karyawan yang tidak presensi pada tanggal ini.
+            // Menyimpan baris Presensi baru berstatus 'Alpha' untuk karyawan yang tidak presensi pada tanggal
+            // ini. Kolom 'keterangan' SENGAJA dibiarkan kosong (bukan diisi teks statis) - PresensiController
+            // menghitung kalimat keterangan secara otomatis dan berbeda tergantung kondisi baris ini (mis.
+            // "Tidak presensi masuk." selagi sedang berlangsung, atau "Tidak presensi." / "Terlambat X menit,
+            // Tidak presensi pulang." dst begitu final), konsisten dengan tabel kondisi Riwayat Presensi;
+            // kolom ini baru terisi apabila admin melakukan Koreksi Presensi manual.
             Presensi::create([
                 'id_karyawan' => $karyawan->id_karyawan,
                 'id_shift' => $karyawan->id_shift,
                 'tanggal' => $tanggal->toDateString(),
                 'status' => 'Alpha',
-                'keterangan' => 'Ditandai otomatis: tidak ada presensi masuk.',
             ]);
 
             $ditandai++;

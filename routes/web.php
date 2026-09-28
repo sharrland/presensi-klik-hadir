@@ -56,9 +56,11 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
         // Menampilkan halaman presensi untuk karyawan.
         Route::get('/presensi', [PresensiController::class, 'index'])->name('presensi.index');
         // Menangani proses pencatatan presensi masuk karyawan.
-        Route::post('/presensi/masuk', [PresensiController::class, 'masuk'])->name('presensi.masuk');
+        // Throttle 10/menit: menahan flood request otomatis, sekaligus cukup longgar untuk penggunaan
+        // normal (klik ganda karena koneksi lambat) - lihat Temuan #18 pada laporan audit keamanan Klik Hadir.
+        Route::post('/presensi/masuk', [PresensiController::class, 'masuk'])->middleware('throttle:10,1')->name('presensi.masuk');
         // Menangani proses pencatatan presensi pulang karyawan.
-        Route::post('/presensi/pulang', [PresensiController::class, 'pulang'])->name('presensi.pulang');
+        Route::post('/presensi/pulang', [PresensiController::class, 'pulang'])->middleware('throttle:10,1')->name('presensi.pulang');
     });
     // Membatasi akses CRUD Hari Libur hanya untuk role admin.
     Route::middleware('role:admin')->group(function () {
@@ -100,7 +102,7 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
         // Menampilkan form pengajuan Izin/Sakit/Cuti untuk karyawan.
         Route::get('/izin/ajukan', [IzinController::class, 'create'])->name('izin.create');
         // Menangani proses penyimpanan pengajuan Izin/Sakit/Cuti dari karyawan.
-        Route::post('/izin', [IzinController::class, 'store'])->name('izin.store');
+        Route::post('/izin', [IzinController::class, 'store'])->middleware('throttle:10,1')->name('izin.store');
     });
     Route::middleware('role:admin')->group(function () {
         // Menampilkan form pengajuan Lembur oleh admin untuk karyawan tertentu.
@@ -109,9 +111,9 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
         Route::post('/izin/lembur', [IzinController::class, 'storeLembur'])->name('izin.lembur.store');
     });
     // Menangani proses persetujuan pengajuan Izin/Lembur.
-    Route::post('/izin/{izin}/setujui', [IzinController::class, 'setujui'])->name('izin.setujui');
+    Route::post('/izin/{izin}/setujui', [IzinController::class, 'setujui'])->middleware('throttle:20,1')->name('izin.setujui');
     // Menangani proses penolakan pengajuan Izin/Lembur.
-    Route::post('/izin/{izin}/tolak', [IzinController::class, 'tolak'])->name('izin.tolak');
+    Route::post('/izin/{izin}/tolak', [IzinController::class, 'tolak'])->middleware('throttle:20,1')->name('izin.tolak');
 
     // Menampilkan detail serta menyediakan edit/hapus pengajuan Izin/Lembur -
     // hanya boleh selama status masih Menunggu, dan hanya oleh pihak yang
@@ -153,5 +155,9 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
     Route::middleware('role:admin')->group(function () {
         Route::get('/setting', [PengaturanController::class, 'edit'])->name('setting.edit');
         Route::put('/setting', [PengaturanController::class, 'update'])->name('setting.update');
+        // Menangani pemberian/pencabutan izin akses "Pilih dari Galeri" saat presensi - dipindahkan
+        // ke halaman Setting Presensi (sebelumnya per-karyawan di halaman Edit Karyawan) - lihat
+        // PengaturanController::izinGaleri() dan Karyawan::bolehGaleri().
+        Route::post('/setting/izin-galeri', [PengaturanController::class, 'izinGaleri'])->name('setting.izinGaleri');
     });
 });

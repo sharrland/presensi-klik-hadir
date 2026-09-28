@@ -189,8 +189,11 @@ class IzinController extends Controller
             ]);
         }
 
-        // Menyimpan file bukti ke storage dengan nama file unik, sambil menyimpan nama file asli secara terpisah agar admin melihat nama yang sama seperti yang dilampirkan karyawan.
-        $data['bukti'] = $request->hasFile('bukti') ? $request->file('bukti')->store('izin/bukti', 'public') : null;
+        // Menyimpan file bukti ke storage privat (disk 'presensi_private', BUKAN 'public') dengan nama
+        // file unik - disk ini tidak pernah ter-symlink ke public/storage (lihat config/filesystems.php),
+        // sambil menyimpan nama file asli secara terpisah agar admin melihat nama yang sama seperti yang
+        // dilampirkan karyawan.
+        $data['bukti'] = $request->hasFile('bukti') ? $request->file('bukti')->store('izin/bukti', 'presensi_private') : null;
         $data['bukti_nama_file'] = $request->hasFile('bukti') ? $request->file('bukti')->getClientOriginalName() : null;
         $data['status'] = 'Menunggu';
 
@@ -414,14 +417,16 @@ class IzinController extends Controller
         // Menangani kondisi ketika file bukti baru diunggah: bukti lama dihapus dari storage dan digantikan dengan file baru; jika tidak diunggah, bukti lama tetap dipakai.
         if ($request->hasFile('bukti')) {
             if ($izin->bukti) {
-                Storage::disk('public')->delete($izin->bukti);
+                // File lama bisa berada di disk 'public' (dibuat sebelum perbaikan disk privat) atau
+                // 'presensi_private' (dibuat sesudahnya) - hapus dari mana pun ia benar-benar ada.
+                Storage::disk(Storage::disk('presensi_private')->exists($izin->bukti) ? 'presensi_private' : 'public')->delete($izin->bukti);
             }
-            $data['bukti'] = $request->file('bukti')->store('izin/bukti', 'public');
+            $data['bukti'] = $request->file('bukti')->store('izin/bukti', 'presensi_private');
             $data['bukti_nama_file'] = $request->file('bukti')->getClientOriginalName();
         } elseif ($request->boolean('hapus_bukti') && $izin->bukti) {
             // Menangani kondisi ketika karyawan memilih untuk menghapus bukti lama tanpa menggantinya dengan file baru
             // (tombol "x" pada bukti lama di form edit): bukti lama dihapus dari storage dan kolomnya dikosongkan.
-            Storage::disk('public')->delete($izin->bukti);
+            Storage::disk(Storage::disk('presensi_private')->exists($izin->bukti) ? 'presensi_private' : 'public')->delete($izin->bukti);
             $data['bukti'] = null;
             $data['bukti_nama_file'] = null;
         }

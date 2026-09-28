@@ -14,7 +14,7 @@ class TandaiAlpha extends Command
         {--tanggal= : Hanya periksa satu tanggal shift tertentu, format Y-m-d (mengabaikan --hari)}
         {--hari=3 : Jumlah hari ke belakang (dihitung dari HARI INI, termasuk hari ini) yang diperiksa setiap kali dijalankan, untuk catch-up kalau scheduler sempat berhenti}';
 
-    protected $description = 'Menandai karyawan yang tidak presensi dan tidak sedang izin sebagai Alpha, setelah jendela presensi shift mereka benar-benar tertutup';
+    protected $description = 'Menandai karyawan yang tidak presensi masuk dan tidak sedang izin sebagai Alpha (sedang berlangsung/Tidak Presensi), sejak jam masuk shift mereka terlewati';
 
     // Digunakan untuk menyuntikkan PresensiService sebagai tempat logika penandaan Alpha yang sesungguhnya dijalankan.
     public function __construct(private PresensiService $presensiService)

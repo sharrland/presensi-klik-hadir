@@ -11,12 +11,15 @@
     Params: $aksi (route url), $label, $ikon, $tombolKelas
 --}}
 <form method="POST" action="{{ $aksi }}" enctype="multipart/form-data"
-    x-data="presensiForm({{ $pengaturan->gunakan_radius_lokasi ? 'true' : 'false' }}, {{ $pengaturan->gunakan_foto_selfie ? 'true' : 'false' }})"
+    x-data="presensiForm({{ $pengaturan->gunakan_radius_lokasi ? 'true' : 'false' }}, {{ $pengaturan->gunakan_foto_selfie ? 'true' : 'false' }}, {{ ($bolehGaleri ?? false) ? 'true' : 'false' }})"
     @submit="mengirim = true">
     @csrf
-    {{-- Menyediakan hidden input untuk mengirim koordinat GPS (latitude, longitude) bersama form. --}}
+    {{-- Menyediakan hidden input untuk mengirim koordinat GPS (latitude, longitude, accuracy) bersama form. --}}
     <input type="hidden" name="latitude" x-model="latitude">
     <input type="hidden" name="longitude" x-model="longitude">
+    <input type="hidden" name="accuracy" x-model="accuracy">
+    {{-- Menandai asal foto (kamera/galeri) agar tercatat di data presensi untuk ditinjau admin. --}}
+    <input type="hidden" name="sumber_foto" x-model="sumberFoto">
 
     {{-- Menyediakan input dan alur pengambilan foto selfie ketika fitur foto selfie diaktifkan. --}}
     @if($pengaturan->gunakan_foto_selfie)
@@ -32,7 +35,10 @@
                         <button type="button" @click="bukaKamera()" class="bg-primary text-on-primary font-semibold text-caption px-4 py-2 rounded-full hover:shadow-md transition-all flex items-center gap-1.5">
                             <span class="material-symbols-outlined text-[18px]">photo_camera</span> Buka Kamera
                         </button>
-                        <button type="button" @click="$refs.inputFoto.click()" class="border border-outline-variant text-secondary font-semibold text-caption px-4 py-2 rounded-full hover:bg-surface-container-lowest transition-all flex items-center gap-1.5">
+                        {{-- Tombol Galeri hanya ditampilkan jika karyawan diizinkan admin (mis. kamera HP
+                        sedang rusak - lihat Karyawan::bolehGaleri()). Menyembunyikan tombol saja BUKAN
+                        satu-satunya pertahanan - server tetap menolak permintaan galeri tanpa izin. --}}
+                        <button type="button" x-show="galeriAktif" x-cloak @click="$refs.inputFoto.click()" class="border border-outline-variant text-secondary font-semibold text-caption px-4 py-2 rounded-full hover:bg-surface-container-lowest transition-all flex items-center gap-1.5">
                             <span class="material-symbols-outlined text-[18px]">image</span> Pilih dari Galeri
                         </button>
                     </div>
@@ -52,7 +58,7 @@
                     <button type="button" @click="ambilFoto()" title="Ambil Foto" class="w-14 h-14 rounded-full bg-primary text-on-primary flex items-center justify-center shadow-md hover:shadow-lg transition-all ring-4 ring-primary/20">
                         <span class="material-symbols-outlined text-2xl">photo_camera</span>
                     </button>
-                    <button type="button" @click="$refs.inputFoto.click()" class="border border-outline-variant text-secondary font-semibold text-caption px-4 py-2.5 rounded-full hover:bg-surface-container-low transition-all">
+                    <button type="button" x-show="galeriAktif" x-cloak @click="$refs.inputFoto.click()" class="border border-outline-variant text-secondary font-semibold text-caption px-4 py-2.5 rounded-full hover:bg-surface-container-low transition-all">
                         Galeri
                     </button>
                 </div>

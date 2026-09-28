@@ -14,9 +14,11 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\View\View;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
-// Digunakan untuk mengelola halaman Laporan/Rekap Presensi dan Rekap Lembur, meliputi ringkasan per karyawan, detail kalender bulanan, cetak, dan ekspor CSV.
+// Digunakan untuk mengelola halaman Laporan/Rekap Presensi dan Rekap Lembur, meliputi ringkasan per karyawan, detail kalender bulanan, cetak, dan ekspor Excel.
 class LaporanController extends Controller
 {
     // Menentukan nama bulan lengkap dalam Bahasa Indonesia untuk label periode.
@@ -62,8 +64,8 @@ class LaporanController extends Controller
         return array_map(fn ($k) => [...$k, ...self::WARNA[$k['warna']]], $daftar);
     }
 
-    // Mengamankan nilai sel sebelum ditulis ke CSV, dengan menambahkan tanda kutip apabila nilai diawali karakter formula (=, +, -, @), untuk mencegah celah CSV formula injection saat dibuka di Excel/Sheets.
-    private static function amankanSelCsv(mixed $nilai): mixed
+    // Mengamankan nilai sel sebelum ditulis ke berkas ekspor (Excel), dengan menambahkan tanda kutip apabila nilai diawali karakter formula (=, +, -, @), untuk mencegah celah formula injection saat dibuka di Excel/Sheets.
+    private static function amankanSel(mixed $nilai): mixed
     {
         return is_string($nilai) && preg_match('/^[=+\-@]/', $nilai) ? "'" . $nilai : $nilai;
     }
@@ -121,7 +123,8 @@ class LaporanController extends Controller
         ]);
     }
 
-    // Menyediakan unduhan Rekap Presensi dalam format CSV untuk periode terpilih.
+    // Menyediakan unduhan Rekap Presensi dalam format Excel (.xlsx) untuk periode dan kata kunci pencarian
+    // yang SEDANG terpilih pada halaman (filter bulan/tahun/pencarian ikut menentukan data yang diunduh).
     public function rekapExport(Request $request): StreamedResponse
     {
         $tahunTersedia = $this->tahunTersedia();
@@ -130,22 +133,29 @@ class LaporanController extends Controller
         $q = trim((string) $request->input('q', ''));
         $karyawan = $this->ringkasanKaryawan($tahun, $bulan, $q);
 
-        $filename = 'rekap-presensi_' . ($tahun ?? 'semua-tahun') . ($bulan ? sprintf('-%02d', $bulan) : '') . '.csv';
+        $filename = 'rekap-presensi_' . ($tahun ?? 'semua-tahun') . ($bulan ? sprintf('-%02d', $bulan) : '') . '.xlsx';
 
-        // Menulis data ringkasan Rekap Presensi ke output CSV baris demi baris, dengan nilai teks diamankan dari celah formula injection.
-        return response()->streamDownload(function () use ($karyawan) {
-            $out = fopen('php://output', 'w');
+        // Menulis data ringkasan Rekap Presensi ke satu sheet Excel, dengan nilai teks diamankan dari celah formula injection.
+        $spreadsheet = new Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $sheet->setTitle('Rekap Presensi');
+        $sheet->fromArray(['Nama Karyawan', 'Jabatan', 'Jumlah Hadir', 'Jumlah Terlambat', 'Jumlah Izin', 'Jumlah Sakit', 'Jumlah Cuti', 'Jumlah Tidak Presensi'], null, 'A1');
+        $baris = 2;
+        foreach ($karyawan as $k) {
+            $sheet->fromArray([
+                self::amankanSel($k->user->nama ?? 'Karyawan Dihapus'),
+                self::amankanSel($k->jabatan->nama_jabatan ?? '-'),
+                $k->jumlah_hadir, $k->jumlah_terlambat, $k->jumlah_izin, $k->jumlah_sakit, $k->jumlah_cuti, $k->jumlah_alpha,
+            ], null, "A{$baris}");
+            $baris++;
+        }
+        $sheet->getStyle('A1:H1')->getFont()->setBold(true);
 
-            fputcsv($out, ['Nama Karyawan', 'Jabatan', 'Jumlah Hadir', 'Jumlah Terlambat', 'Jumlah Izin', 'Jumlah Sakit', 'Jumlah Cuti', 'Jumlah Tidak Presensi']);
-            foreach ($karyawan as $k) {
-                fputcsv($out, [
-                    self::amankanSelCsv($k->user->nama ?? 'Karyawan Dihapus'),
-                    self::amankanSelCsv($k->jabatan->nama_jabatan ?? '-'),
-                    $k->jumlah_hadir, $k->jumlah_terlambat, $k->jumlah_izin, $k->jumlah_sakit, $k->jumlah_cuti, $k->jumlah_alpha,
-                ]);
-            }
-            fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv']);
+        return response()->streamDownload(function () use ($spreadsheet) {
+            (new Xlsx($spreadsheet))->save('php://output');
+        }, $filename, [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
     }
 
     // Menampilkan label periode terpilih untuk ditampilkan di judul halaman, cetak, dan nama file ekspor, mencakup seluruh kombinasi bulan/tahun yang dipilih maupun "semua".
@@ -169,11 +179,16 @@ class LaporanController extends Controller
         $karyawan->load(['user', 'jabatan', 'shift']);
 
         [$sortLembur, $dirLembur] = $this->sortLemburDipilih($request);
+        $lemburSemua = $this->urutkanLemburData($this->rekapLemburKaryawan($karyawan, $tahun, $bulan), $sortLembur, $dirLembur);
+
+        [$sortRiwayat, $dirRiwayat] = $this->sortRiwayatDipilih($request);
+        $riwayatSemua = $this->urutkanRiwayatData($this->rekapRiwayatKaryawan($karyawan, $tahun, $bulan), $sortRiwayat, $dirRiwayat);
 
         return view('laporan.rekap-presensi-detail', [
             'karyawan' => $karyawan,
             'bulanData' => $this->hitungBulanKaryawan($karyawan, $tahun, $bulan, $tahunTersedia),
-            'lemburData' => $this->urutkanLemburData($this->rekapLemburKaryawan($karyawan, $tahun, $bulan), $sortLembur, $dirLembur),
+            'lemburData' => $this->paginateKoleksi($lemburSemua, $request, 'page_lembur', 5),
+            'riwayatData' => $this->paginateKoleksi($riwayatSemua, $request, 'page_riwayat', 5),
             'tahun' => $tahun,
             'bulan' => $bulan,
             'jenisRekap' => $jenisRekap,
@@ -196,6 +211,7 @@ class LaporanController extends Controller
         return view('laporan.rekap-presensi-detail-print', [
             'karyawan' => $karyawan,
             'bulanData' => $this->hitungBulanKaryawan($karyawan, $tahun, $bulan, $tahunTersedia),
+            'riwayatData' => $this->rekapRiwayatKaryawan($karyawan, $tahun, $bulan),
             'lemburData' => $this->rekapLemburKaryawan($karyawan, $tahun, $bulan),
             'tahun' => $tahun,
             'jenisRekap' => $jenisRekap,
@@ -204,7 +220,10 @@ class LaporanController extends Controller
         ]);
     }
 
-    // Menyediakan unduhan Detail Rekap Presensi (kalender bulanan dan/atau rekap lembur) satu karyawan dalam format CSV.
+    // Menyediakan unduhan Detail Rekap Presensi satu karyawan dalam format Excel (.xlsx), sesuai jenis rekap
+    // dan filter bulan/tahun yang SEDANG terpilih pada halaman: jenis rekap tunggal (Presensi Bulanan/Riwayat
+    // Presensi/Lembur) diunduh sebagai satu sheet, sedangkan jenis rekap "Semua" diunduh sebagai satu berkas
+    // berisi SATU SHEET TERPISAH untuk setiap jenis rekap.
     public function rekapDetailExport(Karyawan $karyawan, Request $request): StreamedResponse
     {
         $tahunTersedia = $this->tahunTersedia();
@@ -212,58 +231,108 @@ class LaporanController extends Controller
         $bulan = $this->bulanDipilih($request);
         $jenisRekap = $this->jenisRekapDipilih($request);
         $karyawan->load('user');
-        $bulanData = $jenisRekap !== 'lembur' ? $this->hitungBulanKaryawan($karyawan, $tahun, $bulan, $tahunTersedia) : collect();
-        $lemburData = $jenisRekap !== 'presensi' ? $this->rekapLemburKaryawan($karyawan, $tahun, $bulan) : collect();
 
-        $filename = 'rekap-presensi_' . str_replace(' ', '-', strtolower($karyawan->user->nama ?? 'karyawan')) . '_' . ($tahun ?? 'semua-tahun') . ($bulan ? sprintf('-%02d', $bulan) : '') . '.csv';
+        // Menguraikan jenis rekap "Semua" menjadi daftar jenis-jenis penyusunnya; jenis rekap tunggal
+        // (presensi/riwayat/lembur) tetap menjadi daftar berisi satu elemen.
+        $jenisTerpilih = $jenisRekap === 'semua' ? ['presensi', 'riwayat', 'lembur'] : [$jenisRekap];
 
-        // Menulis data kalender bulanan dan/atau rekap lembur ke output CSV sesuai jenis rekap yang dipilih, dengan nilai teks diamankan dari celah formula injection.
-        return response()->streamDownload(function () use ($bulanData, $lemburData, $jenisRekap) {
-            $out = fopen('php://output', 'w');
+        $bulanData = in_array('presensi', $jenisTerpilih, true) ? collect($this->hitungBulanKaryawan($karyawan, $tahun, $bulan, $tahunTersedia)) : collect();
+        $riwayatData = in_array('riwayat', $jenisTerpilih, true) ? $this->rekapRiwayatKaryawan($karyawan, $tahun, $bulan) : collect();
+        $lemburData = in_array('lembur', $jenisTerpilih, true) ? $this->rekapLemburKaryawan($karyawan, $tahun, $bulan) : collect();
 
-            // Menangani penulisan bagian Rekap Presensi Bulanan apabila jenis rekap bukan hanya lembur.
-            if ($jenisRekap !== 'lembur') {
-                fputcsv($out, ['Rekap Presensi Bulanan']);
-                fputcsv($out, ['Tahun', 'Bulan', 'Tanggal', 'Kode Presensi', 'Keterangan']);
-                foreach ($bulanData as $blok) {
-                    for ($d = 1; $d <= $blok['jumlah_hari']; $d++) {
-                        $kode = $blok['hari'][$d]['kode'];
-                        fputcsv($out, [
-                            $blok['tahun'],
-                            self::amankanSelCsv($blok['label']),
-                            $d,
-                            self::amankanSelCsv($kode ?? ''),
-                            self::amankanSelCsv(self::labelKode($kode)),
-                        ]);
-                    }
+        $namaFile = 'rekap-presensi_' . str_replace(' ', '-', strtolower($karyawan->user->nama ?? 'karyawan')) . '_' . ($tahun ?? 'semua-tahun') . ($bulan ? sprintf('-%02d', $bulan) : '');
+
+        return $this->unduhXlsxRekapDetail($namaFile, $jenisTerpilih, $bulanData, $riwayatData, $lemburData);
+    }
+
+    // Menyediakan unduhan Excel (.xlsx) Detail Rekap Presensi: hanya membuat sheet untuk jenis rekap yang ada
+    // di $jenisTerpilih (satu sheet untuk jenis rekap tunggal, TIGA SHEET TERPISAH - Rekap Bulanan, Riwayat
+    // Presensi, Rekap Lembur - untuk jenis rekap "Semua"), sehingga baik satu jenis maupun "Semua" sama-sama
+    // diunduh sebagai berkas Excel.
+    private function unduhXlsxRekapDetail(string $namaFile, array $jenisTerpilih, Collection $bulanData, Collection $riwayatData, Collection $lemburData): StreamedResponse
+    {
+        $spreadsheet = new Spreadsheet();
+        $sheetDibuat = 0;
+
+        // Menyusun sheet Rekap Presensi Bulanan apabila jenis ini termasuk yang dipilih.
+        if (in_array('presensi', $jenisTerpilih, true)) {
+            $sheetBulanan = $sheetDibuat === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
+            $sheetBulanan->setTitle('Rekap Bulanan');
+            $sheetBulanan->fromArray(['Tahun', 'Bulan', 'Tanggal', 'Kode Presensi', 'Keterangan'], null, 'A1');
+            $baris = 2;
+            foreach ($bulanData as $blok) {
+                for ($d = 1; $d <= $blok['jumlah_hari']; $d++) {
+                    $kode = $blok['hari'][$d]['kode'];
+                    $sheetBulanan->fromArray([$blok['tahun'], self::amankanSel($blok['label']), $d, self::amankanSel($kode ?? ''), self::amankanSel(self::labelKode($kode))], null, "A{$baris}");
+                    $baris++;
                 }
             }
+            $sheetBulanan->getStyle('A1:E1')->getFont()->setBold(true);
+            $sheetDibuat++;
+        }
 
-            // Menambahkan baris pemisah kosong ketika kedua bagian (presensi dan lembur) sama-sama ditampilkan.
-            if ($jenisRekap === 'semua') {
-                fputcsv($out, []);
+        // Menyusun sheet Riwayat Presensi apabila jenis ini termasuk yang dipilih (foto tidak disertakan
+        // karena berupa berkas gambar, hanya sumber foto dan koordinat lokasi masuk/pulang sebagai teks).
+        if (in_array('riwayat', $jenisTerpilih, true)) {
+            $sheetRiwayat = $sheetDibuat === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
+            $sheetRiwayat->setTitle('Riwayat Presensi');
+            $sheetRiwayat->fromArray(['No', 'Tanggal', 'Shift', 'Jam Masuk', 'Sumber Foto Masuk', 'Latitude Masuk', 'Longitude Masuk', 'Jam Keluar', 'Sumber Foto Keluar', 'Latitude Keluar', 'Longitude Keluar', 'Status Presensi', 'Keterangan Presensi'], null, 'A1');
+            $baris = 2;
+            foreach ($riwayatData as $i => $row) {
+                $sheetRiwayat->fromArray([
+                    $i + 1,
+                    $row['tanggal']->translatedFormat('d M Y'),
+                    self::amankanSel($row['shift_waktu']),
+                    $row['jam_masuk']?->format('H:i') ?? '-',
+                    $row['sumber_foto_masuk'],
+                    $row['latitude_masuk'],
+                    $row['longitude_masuk'],
+                    $row['jam_pulang']?->format('H:i') ?? '-',
+                    $row['sumber_foto_pulang'],
+                    $row['latitude_pulang'],
+                    $row['longitude_pulang'],
+                    self::amankanSel($row['status_label']),
+                    self::amankanSel($row['keterangan']),
+                ], null, "A{$baris}");
+                $baris++;
             }
-
-            // Menangani penulisan bagian Rekap Lembur apabila jenis rekap bukan hanya presensi.
-            if ($jenisRekap !== 'presensi') {
-                fputcsv($out, ['Rekap Lembur']);
-                fputcsv($out, ['Tanggal', 'Shift', 'Jam Masuk', 'Jam Pulang', 'Total Jam', 'Mulai Lembur', 'Selesai Lembur', 'Total Jam Lembur']);
-                foreach ($lemburData as $row) {
-                    fputcsv($out, [
-                        $row['tanggal']->translatedFormat('d M Y'),
-                        self::amankanSelCsv($row['shift']),
-                        $row['jam_masuk']?->format('H:i') ?? '-',
-                        $row['jam_pulang']?->format('H:i') ?? '-',
-                        $row['total_jam_kerja'] ?? '-',
-                        $row['mulai_lembur'] ?? '-',
-                        $row['selesai_lembur'] ?? '-',
-                        $row['total_jam_lembur'] ?? '-',
-                    ]);
-                }
+            foreach (range('A', 'M') as $kolom) {
+                $sheetRiwayat->getColumnDimension($kolom)->setAutoSize(true);
             }
+            $sheetRiwayat->getStyle('A1:M1')->getFont()->setBold(true);
+            $sheetDibuat++;
+        }
 
-            fclose($out);
-        }, $filename, ['Content-Type' => 'text/csv']);
+        // Menyusun sheet Rekap Lembur apabila jenis ini termasuk yang dipilih.
+        if (in_array('lembur', $jenisTerpilih, true)) {
+            $sheetLembur = $sheetDibuat === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
+            $sheetLembur->setTitle('Rekap Lembur');
+            $sheetLembur->fromArray(['No', 'Tanggal', 'Shift', 'Mulai Lembur', 'Selesai Lembur', 'Total Lembur', 'Alasan Lembur'], null, 'A1');
+            $baris = 2;
+            foreach ($lemburData as $i => $row) {
+                $sheetLembur->fromArray([
+                    $i + 1,
+                    $row['tanggal']->translatedFormat('d M Y'),
+                    self::amankanSel($row['shift']),
+                    $row['mulai_lembur'] ?? '-',
+                    $row['selesai_lembur'] ?? '-',
+                    $row['total_jam_lembur'] ?? '-',
+                    self::amankanSel($row['alasan_lembur'] ?? '-'),
+                ], null, "A{$baris}");
+                $baris++;
+            }
+            $sheetLembur->getStyle('A1:G1')->getFont()->setBold(true);
+            $sheetDibuat++;
+        }
+
+        // Mengaktifkan kembali sheet pertama sebagai sheet yang tampil saat berkas dibuka.
+        $spreadsheet->setActiveSheetIndex(0);
+
+        return response()->streamDownload(function () use ($spreadsheet) {
+            (new Xlsx($spreadsheet))->save('php://output');
+        }, "{$namaFile}.xlsx", [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ]);
     }
 
     // Menghitung ringkasan jumlah presensi per status (Hadir/Terlambat/Izin/Sakit/Cuti/Tidak Presensi) untuk setiap karyawan pada periode terpilih, dengan dukungan pencarian nama/jabatan; jumlah Tidak Presensi menggabungkan status Alpha murni dan presensi masuk tanpa presensi pulang setelah shift berakhir.
@@ -339,16 +408,21 @@ class LaporanController extends Controller
     // Membagi koleksi ringkasan karyawan menjadi halaman-halaman menggunakan paginator manual, karena datanya sudah berupa Collection PHP hasil perhitungan, bukan query builder.
     private function paginateRingkasan(Collection $karyawan, Request $request): LengthAwarePaginator
     {
-        $perPage = 10;
-        $page = max(1, (int) $request->input('page', 1));
-        $items = $karyawan->slice(($page - 1) * $perPage, $perPage)->values();
+        return $this->paginateKoleksi($karyawan, $request, 'page', 10);
+    }
+
+    // Membagi koleksi apa pun (hasil perhitungan PHP, bukan query builder) menjadi halaman-halaman menggunakan paginator manual, dengan nama parameter query yang dapat ditentukan sendiri agar beberapa tabel berpaginasi di halaman yang sama tidak saling menimpa nomor halaman satu sama lain.
+    private function paginateKoleksi(Collection $data, Request $request, string $pageName, int $perPage): LengthAwarePaginator
+    {
+        $page = max(1, (int) $request->input($pageName, 1));
+        $items = $data->slice(($page - 1) * $perPage, $perPage)->values();
 
         return new LengthAwarePaginator(
             $items,
-            $karyawan->count(),
+            $data->count(),
             $perPage,
             $page,
-            ['path' => $request->url(), 'query' => $request->except('page')]
+            ['path' => $request->url(), 'query' => $request->except($pageName), 'pageName' => $pageName]
         );
     }
 
@@ -413,16 +487,19 @@ class LaporanController extends Controller
         return ($bulan >= 1 && $bulan <= 12) ? $bulan : null;
     }
 
-    // Menentukan jenis kartu yang ditampilkan pada halaman Detail Rekap Presensi: 'presensi' (kalender bulanan saja), 'lembur' (rekap lembur saja), atau 'semua' (keduanya, default).
+    // Menentukan jenis kartu yang ditampilkan pada halaman Detail Rekap Presensi: 'presensi' (kalender bulanan saja), 'riwayat' (tabel riwayat presensi harian saja), 'lembur' (rekap lembur saja), atau 'semua' (kalender bulanan + lembur, default).
     private function jenisRekapDipilih(Request $request): string
     {
         $jenis = $request->input('jenis_rekap', 'semua');
 
-        return in_array($jenis, ['presensi', 'lembur', 'semua'], true) ? $jenis : 'semua';
+        return in_array($jenis, ['presensi', 'riwayat', 'lembur', 'semua'], true) ? $jenis : 'semua';
     }
 
     // Menentukan daftar kolom yang diizinkan untuk pengurutan tabel Rekap Lembur, beserta arah default menaik.
-    private const SORT_LEMBUR_VALID = ['tanggal', 'shift', 'jam_masuk', 'jam_pulang', 'total_jam_kerja', 'mulai_lembur', 'selesai_lembur', 'total_jam_lembur'];
+    private const SORT_LEMBUR_VALID = ['tanggal', 'shift', 'mulai_lembur', 'selesai_lembur', 'total_jam_lembur', 'alasan_lembur'];
+
+    // Menentukan daftar kolom yang diizinkan untuk pengurutan tabel Riwayat Presensi, beserta arah default menaik.
+    private const SORT_RIWAYAT_VALID = ['tanggal', 'shift', 'jam_masuk', 'jam_pulang', 'status'];
 
     // Menentukan kolom dan arah pengurutan tabel Rekap Lembur dari parameter query terpisah (sort_lembur/dir_lembur), agar tidak saling menimpa dengan filter Jenis Rekap/Bulan/Tahun.
     private function sortLemburDipilih(Request $request): array
@@ -447,10 +524,40 @@ class LaporanController extends Controller
             'mulai_lembur' => fn (array $r) => $r['mulai_lembur'],
             'selesai_lembur' => fn (array $r) => $r['selesai_lembur'],
             'total_jam_lembur' => fn (array $r) => $r['total_jam_lembur_menit'],
+            'alasan_lembur' => fn (array $r) => $r['alasan_lembur'] ? mb_strtolower($r['alasan_lembur']) : null,
             default => fn (array $r) => $r['tanggal']->timestamp,
         };
 
         // Memisahkan baris yang memiliki nilai pada kolom sort dari baris yang tidak memiliki nilai, agar baris kosong selalu ditempatkan di akhir.
+        [$berisi, $kosong] = $data->partition(fn (array $r) => $ambilNilai($r) !== null);
+
+        $berisi = $dir === 'desc' ? $berisi->sortByDesc($ambilNilai) : $berisi->sortBy($ambilNilai);
+
+        return $berisi->values()->concat($kosong)->values();
+    }
+
+    // Menentukan kolom dan arah pengurutan tabel Riwayat Presensi dari parameter query terpisah (sort_riwayat/dir_riwayat), agar tidak saling menimpa dengan filter Jenis Rekap/Bulan/Tahun maupun pengurutan tabel Rekap Lembur.
+    private function sortRiwayatDipilih(Request $request): array
+    {
+        $sort = in_array($request->input('sort_riwayat'), self::SORT_RIWAYAT_VALID, true)
+            ? $request->input('sort_riwayat')
+            : 'tanggal';
+        $dir = $request->input('dir_riwayat') === 'desc' ? 'desc' : 'asc';
+
+        return [$sort, $dir];
+    }
+
+    // Mengurutkan ulang data Riwayat Presensi berdasarkan kolom yang dipilih, dengan baris tanpa nilai pada kolom tsb selalu ditempatkan di akhir apa pun arah pengurutannya.
+    private function urutkanRiwayatData(Collection $data, string $sort, string $dir): Collection
+    {
+        $ambilNilai = match ($sort) {
+            'shift' => fn (array $r) => mb_strtolower($r['shift_label']),
+            'jam_masuk' => fn (array $r) => $r['jam_masuk']?->timestamp,
+            'jam_pulang' => fn (array $r) => $r['jam_pulang']?->timestamp,
+            'status' => fn (array $r) => mb_strtolower($r['status_label']),
+            default => fn (array $r) => $r['tanggal']->timestamp,
+        };
+
         [$berisi, $kosong] = $data->partition(fn (array $r) => $ambilNilai($r) !== null);
 
         $berisi = $dir === 'desc' ? $berisi->sortByDesc($ambilNilai) : $berisi->sortBy($ambilNilai);
@@ -506,6 +613,7 @@ class LaporanController extends Controller
                 'selesai_lembur' => $rentang['selesai'] ?? null,
                 'total_jam_lembur' => $this->formatDurasiJam($mulaiLembur, $selesaiLembur),
                 'total_jam_lembur_menit' => $mulaiLembur && $selesaiLembur ? $mulaiLembur->diffInMinutes($selesaiLembur) : null,
+                'alasan_lembur' => $l->alasan,
             ];
         });
     }
@@ -523,6 +631,79 @@ class LaporanController extends Controller
         $sisaMenit = $menit % 60;
 
         return sprintf('%dj %02dm', $jam, $sisaMenit);
+    }
+
+    // Menyusun data tabel Riwayat Presensi satu karyawan pada periode terpilih: satu baris per data Presensi
+    // yang benar-benar tercatat (Hadir/Terlambat/Alpha/Izin/Sakit/Cuti), berisi jam masuk/pulang beserta bukti
+    // foto, sumber foto, dan lokasi tercatatnya, serta status presensi final yang dihitung dengan kodeHari() -
+    // rumus yang SAMA dengan yang dipakai kalender Rekap Presensi Bulanan, agar kedua tampilan selalu konsisten.
+    private function rekapRiwayatKaryawan(Karyawan $karyawan, ?int $tahun, ?int $bulan): Collection
+    {
+        $daftarLibur = $this->daftarLibur($karyawan);
+        $izinPenuhDisetujui = LiburMendadak::izinPenuhDisetujuiUntuk($karyawan);
+
+        $presensi = Presensi::with('shift')
+            ->where('id_karyawan', $karyawan->id_karyawan)
+            ->when($tahun, fn ($q) => $q->whereYear('tanggal', $tahun))
+            ->when($bulan, fn ($q) => $q->whereMonth('tanggal', $bulan))
+            ->orderByDesc('tanggal')
+            ->orderByDesc('id_presensi')
+            ->get();
+
+        return $presensi->map(function (Presensi $p) use ($karyawan, $daftarLibur, $izinPenuhDisetujui) {
+            $kodeInfo = $this->kodeHari($p, $karyawan, $p->tanggal, $daftarLibur, $izinPenuhDisetujui);
+            $shift = $p->shift ?? $karyawan->shift;
+            $statusLabel = $kodeInfo['tooltip'] ?? self::labelKode($kodeInfo['kode']);
+
+            return [
+                'presensi' => $p,
+                'tanggal' => $p->tanggal,
+                // Hanya menampilkan nama shift (tanpa jam shift) agar konsisten dengan kolom Shift pada
+                // halaman Riwayat Presensi (Presensi > Riwayat Presensi) yang juga hanya menampilkan nama shift.
+                'shift_label' => $shift?->nama_shift ?? '-',
+                // Nama shift beserta waktu shift (jam masuk-jam pulang), khusus dipakai kolom Shift pada ekspor Excel Riwayat Presensi.
+                'shift_waktu' => $shift ? $shift->nama_shift . ' (' . Carbon::parse($shift->jam_masuk)->format('H:i') . '-' . Carbon::parse($shift->jam_pulang)->format('H:i') . ')' : '-',
+                'jam_masuk' => $p->jam_masuk,
+                'jam_pulang' => $p->jam_pulang,
+                'sumber_foto_masuk' => $this->sumberFotoLabel($p->sumber_foto_masuk),
+                'latitude_masuk' => $p->latitude_masuk ?: '-',
+                'longitude_masuk' => $p->longitude_masuk ?: '-',
+                'sumber_foto_pulang' => $this->sumberFotoLabel($p->sumber_foto_pulang),
+                'latitude_pulang' => $p->latitude_pulang ?: '-',
+                'longitude_pulang' => $p->longitude_pulang ?: '-',
+                'status_kode' => $kodeInfo['kode'],
+                'status_label' => $statusLabel,
+                'status_kelas' => $kodeInfo['kelas'],
+                'keterangan' => $p->keterangan ?: $this->keteranganRingkasRiwayat($kodeInfo, $p),
+            ];
+        });
+    }
+
+    // Menyusun label sumber foto (Kamera/Galeri) untuk satu sisi presensi (masuk/pulang), dipakai kolom "Sumber Foto Masuk"/"Sumber Foto Keluar" pada tampilan web, PDF, dan ekspor Excel Riwayat Presensi.
+    private function sumberFotoLabel(?string $sumber): string
+    {
+        return match ($sumber) {
+            'galeri' => 'Galeri',
+            'kamera' => 'Kamera',
+            default => '-',
+        };
+    }
+
+    // Menyusun kalimat "Keterangan" ringkas untuk satu baris Riwayat Presensi apabila baris ini belum pernah diisi keterangan manual (hasil Koreksi Presensi), berdasarkan kode status final hasil kodeHari().
+    private function keteranganRingkasRiwayat(array $kodeInfo, Presensi $p): string
+    {
+        return match ($kodeInfo['kode']) {
+            'v' => 'Tepat waktu',
+            'TL' => $p->menit_terlambat ? "Terlambat {$p->menit_terlambat} menit" : 'Terlambat',
+            'TM' => 'Tidak presensi masuk',
+            'TP' => 'Tidak presensi pulang',
+            'A' => 'Tidak presensi',
+            'I' => 'Izin',
+            'S' => 'Sakit',
+            'C' => 'Cuti',
+            null => $kodeInfo['tooltip'] ?? 'Libur',
+            default => '-',
+        };
     }
 
     // Menyusun data kalender presensi satu karyawan per blok bulan (dan per tahun apabila "Semua Tahun" dipilih), masing-masing blok berisi 31 sel hari agar seluruh blok tetap sejajar pada tabel yang sama.

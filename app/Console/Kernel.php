@@ -12,17 +12,16 @@ class Kernel extends ConsoleKernel
      */
     protected function schedule(Schedule $schedule): void
     {
-        // Marks every active karyawan who never clocked in the day before
-        // (and isn't covered by an approved izin/sakit/cuti) as "Alpha".
-        // Runs hourly rather than once at 00:10: the command itself skips
-        // any karyawan whose shift window hasn't closed yet (see
-        // TandaiAlpha), and buffer/toleransi is configurable per shift up
-        // to a couple of hours - so it needs to be retried until that
-        // window closes. (Note: shifts can no longer cross midnight - that
-        // feature was intentionally removed, see the drop_lintas_hari
-        // migration and ShiftController's jam_pulang > jam_masuk
-        // validation - so this is purely about same-day buffer/toleransi
-        // windows, not overnight shifts.)
+        // Marks every active karyawan who hasn't clocked in as "Alpha" (Tidak Presensi), as soon as their
+        // shift's jam_masuk has passed - this row then shows up immediately in Riwayat Presensi as
+        // "sedang berlangsung", and automatically flips to a final status on its own once the shift truly
+        // ends (see PresensiService::statusTampilan()), without needing a second pass.
+        // Runs hourly rather than once at 00:10: the command itself skips any karyawan whose jam_masuk
+        // hasn't arrived yet (see TandaiAlpha), and buffer_awal is configurable per shift up to a couple of
+        // hours - so it needs to be retried until that window opens. (Note: shifts can no longer cross
+        // midnight - that feature was intentionally removed, see the drop_lintas_hari migration and
+        // ShiftController's jam_pulang > jam_masuk validation - so this is purely about same-day
+        // buffer/toleransi windows, not overnight shifts.)
         // Note: this only fires if the Laravel scheduler is actually
         // running (e.g. a cron entry calling `php artisan schedule:run`
         // every minute). App\Http\Middleware\TandaiAlphaOtomatis runs the

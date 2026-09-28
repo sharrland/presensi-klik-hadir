@@ -9,11 +9,13 @@ use App\Models\Pengaturan;
 use App\Models\Presensi;
 use App\Models\Shift;
 use App\Services\PresensiService;
+use App\Support\ImageHash;
 use App\Support\LiburMendadak;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 // Digunakan untuk mengelola presensi masuk/pulang karyawan, riwayat presensi, detail presensi, dan koreksi manual presensi oleh admin.
@@ -53,6 +55,10 @@ class PresensiController extends Controller
             // yang sesungguhnya berlaku (lihat perbaikan D10 pada laporan pengujian).
             'shiftEfektif' => $this->presensiService->shiftEfektifUntuk($karyawan, $presensi),
             'pengaturan' => Pengaturan::aktif(),
+            // Menentukan apakah tombol "Pilih dari Galeri" ditampilkan di form presensi - lihat
+            // Karyawan::bolehGaleri() dan KaryawanController::izinGaleri(). Pengecekan SERVER (bukan
+            // hanya sembunyikan tombol ini) tetap dilakukan ulang di PresensiController::validasiLokasiFoto().
+            'bolehGaleri' => $karyawan->bolehGaleri(),
             // Menghitung status tampilan efektif (bukan kolom status mentah) untuk badge "Status Hari Ini", agar konsisten dengan Riwayat Presensi dan Rekap Bulanan.
             // Apabila belum ada baris presensi sama sekali, dihitung status "pratinjau" (statusLiveBelumPresensi)
             // yang menampilkan "Tidak Presensi" begitu jam masuk shift sudah terlewati, alih-alih selalu
@@ -84,7 +90,7 @@ class PresensiController extends Controller
             return back();
         }
 
-        // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti/Alpha).
+        // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti).
         if ($this->presensiService->statusSudahDitentukan($presensi, $karyawan)) {
             Toast::error("Anda tidak dapat presensi masuk karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika ini tidak sesuai.");
 
@@ -108,19 +114,32 @@ class PresensiController extends Controller
         }
 
         // Memastikan lokasi (jika radius diaktifkan) dan foto (jika foto selfie diaktifkan) memenuhi syarat sebelum presensi disimpan.
-        ['lat' => $lat, 'lon' => $lon, 'error' => $error] = $this->validasiLokasiFoto($request);
+        ['lat' => $lat, 'lon' => $lon, 'error' => $error] = $this->validasiLokasiFoto($request, $karyawan);
         if ($error) {
             Toast::error($error);
 
             return back();
         }
 
-        // Menyimpan foto presensi masuk ke storage apabila diunggah.
-        $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/masuk', 'public') : null;
+        // Menyimpan foto presensi masuk ke storage privat (disk 'presensi_private', BUKAN 'public') apabila
+        // diunggah — disk ini tidak pernah ter-symlink ke public/storage, sehingga file tetap hanya bisa
+        // diakses lewat FileController yang memeriksa otorisasi (lihat config/filesystems.php).
+        $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/masuk', 'presensi_private') : null;
+
+        // Menandai apakah foto berasal dari kamera langsung atau dipilih dari galeri, dikirim dari
+        // presensi.js. Default 'galeri' (bukan 'kamera') jika nilai kosong/tidak dikenali — fail-safe
+        // ke label yang lebih mencurigakan supaya admin tidak salah percaya foto adalah hasil kamera live.
+        $sumberFoto = $request->hasFile('foto') ? ($request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri') : null;
+
+        // Menghitung pHash HANYA untuk foto dari galeri (foto kamera live tidak perlu dicek kemiripan -
+        // lihat App\Support\ImageHash untuk penjelasan lengkap dan keterbatasannya).
+        ['hash' => $hashFoto, 'mirip' => $fotoMirip] = $sumberFoto === 'galeri' && $fotoPath
+            ? $this->hitungKemiripanFoto($karyawan, $fotoPath)
+            : ['hash' => null, 'mirip' => false];
 
         // Menyimpan data presensi masuk, dengan penanganan kegagalan akibat dua permintaan presensi yang terkirim hampir bersamaan (bentrok pada constraint unik karyawan-tanggal).
         try {
-            $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon);
+            $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip);
         } catch (\Illuminate\Database\QueryException $e) {
             Toast::error('Presensi masuk gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
 
@@ -148,7 +167,7 @@ class PresensiController extends Controller
             return back();
         }
 
-        // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti/Alpha).
+        // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti).
         if ($this->presensiService->statusSudahDitentukan($presensi, $karyawan)) {
             Toast::error("Anda tidak dapat presensi pulang karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika ini tidak sesuai.");
 
@@ -170,19 +189,27 @@ class PresensiController extends Controller
         }
 
         // Memastikan lokasi (jika radius diaktifkan) dan foto (jika foto selfie diaktifkan) memenuhi syarat sebelum presensi disimpan.
-        ['lat' => $lat, 'lon' => $lon, 'error' => $error] = $this->validasiLokasiFoto($request);
+        ['lat' => $lat, 'lon' => $lon, 'error' => $error] = $this->validasiLokasiFoto($request, $karyawan);
         if ($error) {
             Toast::error($error);
 
             return back();
         }
 
-        // Menyimpan foto presensi pulang ke storage apabila diunggah.
-        $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/pulang', 'public') : null;
+        // Menyimpan foto presensi pulang ke storage privat (disk 'presensi_private', BUKAN 'public') apabila diunggah.
+        $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/pulang', 'presensi_private') : null;
+
+        // Menandai sumber foto (kamera/galeri) — lihat penjelasan lengkap pada masuk().
+        $sumberFoto = $request->hasFile('foto') ? ($request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri') : null;
+
+        // Menghitung pHash HANYA untuk foto dari galeri — lihat penjelasan lengkap pada masuk().
+        ['hash' => $hashFoto, 'mirip' => $fotoMirip] = $sumberFoto === 'galeri' && $fotoPath
+            ? $this->hitungKemiripanFoto($karyawan, $fotoPath)
+            : ['hash' => null, 'mirip' => false];
 
         // Menyimpan data presensi pulang, dengan penanganan kegagalan akibat dua permintaan presensi yang terkirim hampir bersamaan.
         try {
-            $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon);
+            $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip);
         } catch (\Illuminate\Database\QueryException $e) {
             Toast::error('Presensi pulang gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
 
@@ -198,13 +225,28 @@ class PresensiController extends Controller
     }
 
     // Memvalidasi kelengkapan foto selfie dan lokasi GPS sesuai Pengaturan Presensi yang aktif, dipakai bersama oleh proses presensi masuk dan pulang; mengembalikan koordinat yang akan disimpan beserta pesan error jika ada.
-    private function validasiLokasiFoto(Request $request): array
+    private function validasiLokasiFoto(Request $request, Karyawan $karyawan): array
     {
         $pengaturan = Pengaturan::aktif();
 
         // Memastikan foto selfie diunggah apabila fitur foto selfie diaktifkan pada Pengaturan.
+        // Dibatasi eksplisit ke jpg/jpeg/png/webp (BUKAN rule 'image' saja) - rule 'image' bawaan Laravel
+        // 10 secara default juga meloloskan file SVG, yang bisa memuat <script> dan berpotensi Stored XSS
+        // saat ditampilkan inline di halaman Detail Presensi lewat FileController::fotoPresensi(). Pola ini
+        // konsisten dengan validasi 'bukti' pada IzinController::store() yang sudah lebih dulu benar.
         if ($pengaturan->gunakan_foto_selfie) {
-            $request->validate(['foto' => ['required', 'image', 'max:5120']]);
+            $request->validate(['foto' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']]);
+
+            // Menolak foto dari galeri kecuali karyawan ini SEDANG diizinkan admin (mis. kamera HP rusak -
+            // lihat Karyawan::bolehGaleri() dan KaryawanController::izinGaleri()). Tombol "Pilih dari
+            // Galeri" di form sudah disembunyikan dari sisi tampilan untuk karyawan tanpa izin, TAPI
+            // pengecekan ini WAJIB tetap ada di server - menyembunyikan tombol saja tidak mencegah
+            // permintaan dikirim langsung tanpa lewat tampilan (lihat prinsip "jangan hanya percaya
+            // klien" yang dipakai di seluruh laporan audit ini).
+            $sumberFotoDiklaim = $request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri';
+            if ($sumberFotoDiklaim === 'galeri' && ! $karyawan->bolehGaleri()) {
+                return ['lat' => null, 'lon' => null, 'error' => 'Anda belum diizinkan menggunakan foto dari Galeri. Gunakan tombol "Buka Kamera", atau hubungi admin jika kamera HP Anda bermasalah.'];
+            }
         }
 
         $lat = null;
@@ -215,13 +257,29 @@ class PresensiController extends Controller
             $request->validate([
                 'latitude' => ['required', 'numeric', 'between:-90,90'],
                 'longitude' => ['required', 'numeric', 'between:-180,180'],
+                // Akurasi dalam meter yang dilaporkan browser (pos.coords.accuracy). Wajib diisi ketika
+                // radius lokasi aktif, agar koordinat dengan akurasi terlalu buruk (mis. dari jaringan/
+                // IP-based fallback, bukan GPS asli) tidak ikut divalidasi seolah presisi.
+                'accuracy' => ['required', 'numeric', 'min:0'],
             ], [
                 'latitude.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu coba lagi.',
                 'longitude.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu coba lagi.',
+                'accuracy.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu coba lagi.',
             ]);
 
             $lat = (float) $request->latitude;
             $lon = (float) $request->longitude;
+            $accuracy = (float) $request->accuracy;
+
+            // Menolak koordinat dengan akurasi terlalu buruk (>150 meter): angka ini konservatif untuk GPS
+            // smartphone modern di luar ruangan (biasanya <20m), tapi cukup longgar untuk kondisi indoor/
+            // gedung bertingkat yang wajar. TIDAK menjamin koordinat bebas dari Fake GPS - beberapa aplikasi
+            // spoofing bisa melaporkan accuracy yang meyakinkan - ini murni menaikkan biaya eksploitasi dan
+            // menyaring kasus akurasi buruk yang genuinely tidak disengaja.
+            $batasAkurasiMeter = 150;
+            if ($accuracy > $batasAkurasiMeter) {
+                return ['lat' => $lat, 'lon' => $lon, 'error' => 'Akurasi lokasi GPS terlalu rendah (±'.round($accuracy).' meter). Coba pindah ke area terbuka atau tunggu beberapa saat, lalu coba lagi.'];
+            }
 
             // Menangani kondisi ketika koordinat yang dikirim berada di luar radius presensi yang ditetapkan.
             if (! $pengaturan->dalamRadius($lat, $lon)) {
@@ -232,6 +290,50 @@ class PresensiController extends Controller
         }
 
         return ['lat' => $lat, 'lon' => $lon, 'error' => null];
+    }
+
+    // Menghitung pHash foto yang baru diunggah (khusus foto dari galeri - lihat pemanggil di masuk()/
+    // pulang()), lalu membandingkannya dengan pHash foto masuk & pulang MILIK KARYAWAN INI SAJA dari
+    // riwayat presensi sebelumnya (bukan lintas karyawan lain - membandingkan ke seluruh karyawan
+    // butuh proses berkala tersendiri karena lebih berat, dan bukan tujuan utama fitur ini, yang murni
+    // menangkap kasus "karyawan yang sama mengulang foto lamanya sendiri").
+    // Mengembalikan ['hash' => string|null, 'mirip' => bool] - 'mirip' murni PENANDA untuk ditinjau
+    // admin, TIDAK PERNAH dipakai untuk menolak presensi (lihat App\Support\ImageHash untuk alasannya).
+    private function hitungKemiripanFoto(Karyawan $karyawan, string $fotoPath): array
+    {
+        // Storage::disk() dideklarasikan mengembalikan kontrak Illuminate\Contracts\Filesystem\Filesystem,
+        // yang TIDAK mendeklarasikan method path() - method ini hanya ada pada implementasi konkretnya,
+        // Illuminate\Filesystem\FilesystemAdapter (dipakai oleh driver 'local', termasuk disk
+        // 'presensi_private' di config/filesystems.php). Karena itu Intelephense melaporkan "Undefined
+        // method 'path'" walau kode ini valid dan berjalan normal saat runtime. Anotasi @var di bawah
+        // memberi tahu static analyzer tipe konkretnya, tanpa mengubah perilaku sama sekali.
+        
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $diskPresensiPrivate */
+        $diskPresensiPrivate = Storage::disk('presensi_private');
+        $pathAbsolut = $diskPresensiPrivate->path($fotoPath);
+        $hash = ImageHash::hitung($pathAbsolut);
+
+        // Foto tidak bisa dibaca GD sebagai gambar (mis. format tidak didukung) - lewati pengecekan
+        // kemiripan sepenuhnya, JANGAN dianggap "tidak mirip" secara keliru (tidak ada dasarnya).
+        if ($hash === null) {
+            return ['hash' => null, 'mirip' => false];
+        }
+
+        // Mengambil pHash-pHash yang sudah tersimpan sebelumnya milik karyawan ini saja, dari kedua
+        // kolom (foto masuk maupun pulang) - karyawan bisa saja mengulang foto masuk sebagai foto
+        // pulang atau sebaliknya, jadi keduanya perlu dicek.
+        $riwayatHash = Presensi::where('id_karyawan', $karyawan->id_karyawan)
+            ->where(function ($query) {
+                $query->whereNotNull('phash_foto_masuk')->orWhereNotNull('phash_foto_pulang');
+            })
+            ->get(['phash_foto_masuk', 'phash_foto_pulang'])
+            ->flatMap(fn ($p) => [$p->phash_foto_masuk, $p->phash_foto_pulang])
+            ->filter()
+            ->values();
+
+        $mirip = $riwayatHash->contains(fn ($hashLama) => ImageHash::mirip($hash, $hashLama));
+
+        return ['hash' => $hash, 'mirip' => $mirip];
     }
 
     // Menampilkan halaman Riwayat Presensi: admin melihat seluruh karyawan (dapat difilter), karyawan hanya melihat riwayat presensinya sendiri, dengan dukungan pencarian, pengurutan, dan pagination.

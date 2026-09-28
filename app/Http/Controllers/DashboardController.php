@@ -102,15 +102,24 @@ class DashboardController extends Controller
             ->orderByDesc('jumlah')
             ->pluck('jumlah', 'nama_jabatan');
 
-        // Menyaring dan mengambil lima karyawan dengan jumlah presensi tepat waktu (status Hadir) terbanyak pada
-        // periode ini, dengan dukungan pencarian nama. Koleksi ini di-key berdasarkan id_karyawan (BUKAN nama)
-        // sejak perbaikan Temuan W3 laporan pengujian - dua karyawan aktif dengan nama yang sama sebelumnya akan
-        // tergabung jumlah presensinya menjadi satu baris karena koleksi sebelumnya di-key dari nama.
+        // Menyusun peringkat SELURUH karyawan aktif berdasarkan jumlah presensi tepat waktu (status Hadir) terbanyak
+        // pada periode ini, urutan seri (jumlah sama) ditentukan berdasarkan nama agar peringkat selalu konsisten.
+        // Peringkat ditetapkan SEBELUM pencarian diterapkan, sehingga karyawan yang berada di luar 5 besar tetap
+        // muncul saat dicari dengan nomor urut (peringkat sebenarnya) dan jumlah tepat waktu yang tepat, bukan
+        // nomor 1 yang hanya berasal dari urutan baris hasil pencarian. Koleksi ini di-key berdasarkan id_karyawan
+        // (BUKAN nama) sejak perbaikan Temuan W3 laporan pengujian.
         $qTop = trim((string) $request->input('qtop', ''));
-        $topTepatWaktu = $qTop !== ''
-            ? $data['top_tepat_waktu']->filter(fn ($row) => str_contains(mb_strtolower($row['nama']), mb_strtolower($qTop)))
-            : $data['top_tepat_waktu'];
-        $topTepatWaktu = $topTepatWaktu->sortByDesc(fn ($row) => $row['jumlah'])->take(5);
+        $peringkatSemua = $data['top_tepat_waktu']
+            ->sort(function ($a, $b) {
+                return [$b['jumlah'], mb_strtolower($a['nama'])] <=> [$a['jumlah'], mb_strtolower($b['nama'])];
+            })
+            ->values()
+            ->map(fn ($row, $i) => $row + ['peringkat' => $i + 1]);
+
+        // Menyaring berdasarkan nama apabila kata kunci pencarian diisi (dicari pada seluruh karyawan, bukan hanya 5 besar), lalu menampilkan maksimal lima baris.
+        $topTepatWaktu = ($qTop !== ''
+            ? $peringkatSemua->filter(fn ($row) => str_contains(mb_strtolower($row['nama']), mb_strtolower($qTop)))
+            : $peringkatSemua)->take(5)->values();
 
         // Menentukan kolom dan arah pengurutan tabel Detail Presensi berdasarkan input pengguna, dengan nilai default tanggal menurun.
         $q = trim((string) $request->input('q', ''));

@@ -102,6 +102,18 @@ document.addEventListener('alpine:init', () => {
                 maxZoom: 19,
             }).addTo(this.map);
 
+            // Menentukan URL ikon marker secara eksplisit (bukan mengandalkan deteksi otomatis Leaflet
+            // dari lokasi leaflet.css). Tanpa ini, di beberapa kondisi CDN gambar marker gagal
+            // ditemukan dan tampil sebagai ikon gambar rusak/patah di peta.
+            if (L.Icon && L.Icon.Default) {
+                delete L.Icon.Default.prototype._getIconUrl;
+                L.Icon.Default.mergeOptions({
+                    iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
+                    iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
+                    shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+                });
+            }
+
             this.marker = L.marker([lat, lon], { draggable: true }).addTo(this.map);
             // Menangani kondisi ketika marker selesai digeser, koordinat lokasi diperbarui sesuai posisi baru marker.
             this.marker.on('dragend', () => this.setTitik(this.marker.getLatLng()));
@@ -131,14 +143,24 @@ document.addEventListener('alpine:init', () => {
     }));
 
     // Digunakan untuk mengelola form Presensi Masuk/Pulang karyawan: mengambil koordinat GPS (bila radius lokasi aktif) dan mengambil foto selfie langsung dari kamera (bila fitur foto selfie aktif) sebelum form dikirim.
-    Alpine.data('presensiForm', (radiusAktif = false, fotoAktif = false) => ({
+    Alpine.data('presensiForm', (radiusAktif = false, fotoAktif = false, galeriAktif = true) => ({
         radiusAktif,
         fotoAktif,
+        // Menentukan apakah tombol "Pilih dari Galeri" ditampilkan - dikirim dari server berdasarkan
+        // Karyawan::bolehGaleri(). Server TETAP memvalidasi ulang ini (lihat PresensiController), jadi
+        // menyembunyikan tombol di sini murni untuk pengalaman pengguna, bukan satu-satunya pertahanan.
+        galeriAktif,
         latitude: '',
         longitude: '',
+        // Akurasi lokasi (meter) yang dilaporkan browser (pos.coords.accuracy), dikirim ke server sebagai
+        // sinyal tambahan validasi radius - lihat PresensiController::validasiLokasiFoto().
+        accuracy: '',
         lokasiStatus: radiusAktif ? 'mencari' : 'nonaktif', // mencari | siap | gagal | nonaktif
         lokasiPesan: '',
         fotoPreview: null,
+        // Menandai asal foto ('kamera' dari getUserMedia() live, atau 'galeri' dari input file) - dikirim
+        // ke server untuk dicatat sebagai jejak audit, lihat kolom sumber_foto_masuk/pulang.
+        sumberFoto: '',
         kameraAktif: false,
         kameraError: '',
         stream: null,
@@ -164,6 +186,7 @@ document.addEventListener('alpine:init', () => {
                 (pos) => {
                     this.latitude = pos.coords.latitude;
                     this.longitude = pos.coords.longitude;
+                    this.accuracy = pos.coords.accuracy;
                     this.lokasiStatus = 'siap';
                 },
                 () => {
@@ -229,13 +252,17 @@ document.addEventListener('alpine:init', () => {
                 // Memastikan proses pengambilan gambar dari kamera berhasil menghasilkan data foto sebelum disimpan.
                 if (!blob) return;
                 this.setFoto(new File([blob], 'selfie-presensi.jpg', { type: 'image/jpeg' }));
+                this.sumberFoto = 'kamera';
                 this.tutupKamera();
             }, 'image/jpeg', 0.9);
         },
         // Menangani kondisi ketika karyawan memilih foto secara manual dari galeri perangkat.
         onFilePicked(event) {
             const file = event.target.files?.[0];
-            if (file) this.setFoto(file);
+            if (file) {
+                this.setFoto(file);
+                this.sumberFoto = 'galeri';
+            }
         },
         // Menyimpan file foto (dari kamera atau galeri) ke input file sesungguhnya agar ikut terkirim bersama form, sekaligus menampilkan pratinjaunya.
         setFoto(file) {
@@ -251,6 +278,7 @@ document.addEventListener('alpine:init', () => {
         // Digunakan untuk menghapus pratinjau foto yang sudah diambil, agar karyawan dapat mengambil ulang foto presensi.
         ulangiFoto() {
             this.fotoPreview = null;
+            this.sumberFoto = '';
             if (this.$refs.inputFoto) this.$refs.inputFoto.value = '';
         },
     }));

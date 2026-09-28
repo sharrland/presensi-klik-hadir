@@ -120,7 +120,7 @@
                 <div>
                     <label class="block text-body-md font-semibold mb-1.5">Password Baru <span class="text-error">*</span></label>
                     <div class="relative">
-                        <input :type="showNew ? 'text' : 'password'" name="password" x-model="password" required minlength="6" maxlength="12"
+                        <input :type="showNew ? 'text' : 'password'" name="password" x-model="password" required minlength="8" maxlength="12"
                             class="w-full px-4 py-2.5 pr-11 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus @error('password') border-error @enderror"
                             :class="{ 'border-error': password && (password.length < 6 || password.length > 12) }">
                         <button type="button" @click="showNew = !showNew"
@@ -136,7 +136,7 @@
                 <div>
                     <label class="block text-body-md font-semibold mb-1.5">Konfirmasi Password <span class="text-error">*</span></label>
                     <div class="relative">
-                        <input :type="showConfirm ? 'text' : 'password'" name="password_confirmation" x-model="passwordConfirmation" required minlength="6" maxlength="12"
+                        <input :type="showConfirm ? 'text' : 'password'" name="password_confirmation" x-model="passwordConfirmation" required minlength="8" maxlength="12"
                             class="w-full px-4 py-2.5 pr-11 rounded-lg border bg-surface-container-lowest text-body-md form-input-focus"
                             :class="cocok ? 'border-outline-variant' : 'border-error'">
                         <button type="button" @click="showConfirm = !showConfirm"

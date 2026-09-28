@@ -6,10 +6,10 @@
 <x-page-header title="Rekap Presensi" subtitle="Ringkasan presensi karyawan - {{ $namaBulan }}."
     :breadcrumb="[['label' => 'Laporan'], ['label' => 'Rekap Presensi']]">
     <x-slot:action>
-        {{-- Menampilkan tombol/aksi untuk ekspor data rekap ke CSV atau cetak ke PDF. --}}
+        {{-- Menampilkan tombol/aksi untuk ekspor data rekap ke Excel atau cetak ke PDF. --}}
         <div class="flex gap-2">
             <a href="{{ route('laporan.rekap.export', request()->query()) }}" class="bg-surface-container-low border border-outline-variant font-semibold px-4 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
-                <span class="material-symbols-outlined text-lg">download</span> Export CSV
+                <span class="material-symbols-outlined text-lg">download</span> Export Excel
             </a>
             {{-- Tombol Cetak/PDF memuat halaman cetak ke dalam iframe tersembunyi lalu langsung memicu dialog Print
                  bawaan browser, sehingga pengguna tetap berada di halaman ini (tidak pindah ke tab/halaman baru). --}}

@@ -36,7 +36,7 @@
             <div x-data="{ show: false, password: '{{ old('password') }}' }">
                 <label class="block text-body-md font-semibold mb-1.5">Password <span class="text-error">*</span></label>
                 <div class="relative">
-                    <input :type="show ? 'text' : 'password'" name="password" x-model="password" required minlength="6" maxlength="12"
+                    <input :type="show ? 'text' : 'password'" name="password" x-model="password" required minlength="8" maxlength="12"
                         class="w-full px-4 py-2.5 pr-11 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus @error('password') border-error @enderror"
                         :class="{ 'border-error': password && (password.length < 6 || password.length > 12) }">
                     <button type="button" @click="show = !show" class="absolute right-3 top-1/2 -translate-y-1/2 text-on-surface-variant/60 hover:text-on-surface-variant" tabindex="-1">

@@ -13,10 +13,19 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block">
 <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="{{ asset('assets/js/app.js') }}" defer></script>
-<script src="{{ asset('assets/js/tailwind-config.js') }}"></script>
-<script src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js" defer></script>
-<link rel="stylesheet" href="{{ asset('assets/css/app.css') }}">
+{{-- Query string versi (mtime file) pada asset LOKAL, dan Alpine.js disajikan lokal
+     (public/assets/js/alpinejs.min.js) alih-alih dari CDN - lihat komentar lengkap pada
+     alasannya di resources/views/layouts/app.blade.php, tepat sebelum baris Alpine yang sama
+     di sana. Halaman Login memakai layout INI (guest.blade.php), BUKAN app.blade.php, jadi
+     perbaikan yang sama perlu diterapkan terpisah di sini juga - keduanya sebelumnya
+     masing-masing memuat Alpine dari CDN secara independen. --}}
+@php
+    $assetV = fn (string $path) => asset($path) . '?v=' . (file_exists(public_path($path)) ? filemtime(public_path($path)) : time());
+@endphp
+<script src="{{ $assetV('assets/js/app.js') }}" defer></script>
+<script src="{{ $assetV('assets/js/tailwind-config.js') }}"></script>
+<script src="{{ $assetV('assets/js/alpinejs.min.js') }}" defer></script>
+<link rel="stylesheet" href="{{ $assetV('assets/css/app.css') }}">
 </head>
 <body class="bg-surface h-full overflow-hidden flex items-stretch justify-center text-on-surface">
     {{-- Menampilkan konten halaman spesifik (mis. halaman login) yang menggunakan layout guest ini. --}}

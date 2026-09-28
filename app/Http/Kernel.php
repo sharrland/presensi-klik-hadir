@@ -18,6 +18,9 @@ class Kernel extends HttpKernel
         \Illuminate\Foundation\Http\Middleware\ValidatePostSize::class,
         \App\Http\Middleware\TrimStrings::class,
         \Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull::class,
+        // Menyisipkan header keamanan dasar (nosniff, X-Frame-Options, CSP) pada SEMUA response,
+        // termasuk web dan api - lihat Temuan #17 pada laporan audit keamanan Klik Hadir.
+        \App\Http\Middleware\SecureHeaders::class,
     ];
 
     /**

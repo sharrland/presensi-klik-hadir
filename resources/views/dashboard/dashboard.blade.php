@@ -94,7 +94,7 @@
     {{-- Menampilkan daftar karyawan dengan jumlah presensi tepat waktu terbanyak dalam bentuk tabel. --}}
     <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm overflow-hidden flex flex-col">
         <div class="p-5 border-b border-outline-variant/20">
-            <p class="font-semibold">Pegawai dengan Presensi Terbaik</p>
+            <p class="font-semibold">Karyawan dengan Presensi Terbaik</p>
         </div>
         {{-- Menyediakan pencarian berdasarkan nama karyawan pada daftar presensi terbaik. --}}
         <div class="px-5 py-3 border-b border-outline-variant/20">
@@ -117,9 +117,9 @@
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-outline-variant/20">
-                    @forelse($topTepatWaktu as $idKaryawan => $row)
+                    @forelse($topTepatWaktu as $row)
                         <tr class="hover:bg-surface-container-low/30">
-                            <td class="py-3 px-5 text-on-surface-variant">{{ $loop->iteration }}</td>
+                            <td class="py-3 px-5 text-on-surface-variant">{{ $row['peringkat'] }}</td>
                             <td class="py-3 px-5 font-medium">{{ $row['nama'] }}</td>
                             <td class="py-3 px-5 text-right font-semibold text-success">{{ $row['jumlah'] }}</td>
                         </tr>

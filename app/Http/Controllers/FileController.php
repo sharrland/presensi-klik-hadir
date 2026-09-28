@@ -29,10 +29,17 @@ class FileController extends Controller
         // Membatasi akses bukti izin hanya untuk admin atau karyawan pemilik pengajuan tsb.
         $this->authorizeIzin($izin);
 
-        // Memastikan file bukti terdaftar dan benar-benar tersedia di storage sebelum disajikan.
-        abort_unless($izin->bukti && Storage::disk('public')->exists($izin->bukti), 404);
+        // Menentukan disk tempat file bukti tersimpan. File baru disimpan di disk 'presensi_private'
+        // (di luar storage/app/public, sehingga tidak pernah ter-expose lewat symlink public/storage).
+        // Fallback ke disk 'public' hanya untuk file LAMA yang sempat tersimpan di sana sebelum
+        // perbaikan ini diterapkan - hapus fallback ini setelah semua file lama dipindahkan (lihat
+        // catatan migrasi data di akhir file ini).
+        $disk = Storage::disk('presensi_private')->exists($izin->bukti) ? 'presensi_private' : 'public';
 
-        $pathAsli = storage_path('app/public/' . $izin->bukti);
+        // Memastikan file bukti terdaftar dan benar-benar tersedia di storage sebelum disajikan.
+        abort_unless($izin->bukti && Storage::disk($disk)->exists($izin->bukti), 404);
+
+        $pathAsli = Storage::disk($disk)->path($izin->bukti);
         $namaFile = $izin->namaBuktiFile();
 
         // Menentukan cara penyajian file: diunduh sebagai attachment atau ditampilkan inline di dalam halaman.
@@ -51,11 +58,30 @@ class FileController extends Controller
 
         $path = $tipe === 'masuk' ? $presensi->foto_masuk : $presensi->foto_pulang;
 
-        // Memastikan path foto tersimpan dan benar-benar tersedia di storage sebelum disajikan.
-        abort_unless($path && Storage::disk('public')->exists($path), 404);
+        // Fallback disk 'public' hanya untuk foto LAMA yang sempat tersimpan di sana sebelum perbaikan
+        // disk privat ini diterapkan — lihat catatan migrasi data di akhir file ini.
+        $disk = $path && Storage::disk('presensi_private')->exists($path) ? 'presensi_private' : 'public';
 
-        return response()->file(storage_path('app/public/' . $path));
+        // Memastikan path foto tersimpan dan benar-benar tersedia di storage sebelum disajikan.
+        abort_unless($path && Storage::disk($disk)->exists($path), 404);
+
+        return response()->file(Storage::disk($disk)->path($path));
     }
+
+    // ------------------------------------------------------------------------------------------------
+    // CATATAN MIGRASI DATA (perlu dijalankan sekali secara manual setelah perbaikan disk privat ini
+    // di-deploy, TIDAK otomatis dijalankan oleh kode ini): pindahkan file lama dari disk 'public' ke
+    // 'presensi_private' agar fallback di atas bisa dihapus. Contoh perintah via Tinker/artisan command:
+    //
+    //   foreach (['presensi/masuk', 'presensi/pulang', 'izin/bukti'] as $folder) {
+    //       foreach (Storage::disk('public')->allFiles($folder) as $file) {
+    //           Storage::disk('presensi_private')->put($file, Storage::disk('public')->get($file));
+    //       }
+    //   }
+    //
+    // Setelah dipastikan semua foto/bukti lama masih bisa dibuka lewat FileController dari disk baru,
+    // hapus folder 'presensi', 'izin' di storage/app/public/ dan hapus baris fallback di atas.
+    // ------------------------------------------------------------------------------------------------
 
     // Membatasi akses bukti izin: admin boleh mengakses semua, karyawan hanya boleh mengakses pengajuan izin miliknya sendiri.
     // Logika kepemilikan disentralisasi lewat App\Support\Akses, dipakai bersama oleh IzinController (lihat perbaikan I11 pada laporan pengujian).

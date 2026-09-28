@@ -44,6 +44,19 @@ return [
             'throw' => false,
         ],
 
+        // Disk khusus untuk file yang WAJIB privat (foto presensi & bukti izin/sakit/cuti).
+        // Root-nya sengaja BUKAN storage_path('app/public'), sehingga tidak mungkin ikut ter-expose
+        // meski suatu saat perintah `php artisan storage:link` dijalankan (mis. tanpa sadar oleh
+        // admin/hosting cPanel) — symlink 'links' di bawah hanya menautkan folder 'public', bukan
+        // folder ini. Semua akses file di disk ini WAJIB lewat FileController (ada pengecekan
+        // otorisasi Akses::bolehLihatPresensi/bolehLihatIzin), tidak pernah lewat URL publik langsung.
+        'presensi_private' => [
+            'driver' => 'local',
+            'root' => storage_path('app/presensi_private'),
+            'visibility' => 'private',
+            'throw' => false,
+        ],
+
         's3' => [
             'driver' => 's3',
             'key' => env('AWS_ACCESS_KEY_ID'),
