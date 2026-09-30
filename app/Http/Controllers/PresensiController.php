@@ -48,7 +48,7 @@ class PresensiController extends Controller
             // belum tercapai), agar pesannya menyesuaikan apakah karyawan sedang menyetujui lembur atau ajuan sakit/izin
             // yang berakhir bersamaan dengan jam pulang shift, alih-alih selalu memakai jam pulang shift biasa.
             'izinJamSampaiAkhirShiftDisetujui' => $this->presensiService->izinJamSampaiAkhirShiftDisetujui($karyawan, $presensi),
-            'lemburDisetujuiHariIni' => $this->presensiService->lemburDisetujui($karyawan),
+            'lemburDisetujuiHariIni' => $this->presensiService->lemburDisetujui($karyawan, $presensi),
             'shiftSudahLewat' => $this->presensiService->shiftSudahLewat($karyawan),
             // Shift efektif (snapshot shift saat presensi masuk terjadi, bila sudah ada; jika belum, shift karyawan saat ini)
             // dipakai pada pesan penantian agar nilai buffer_akhir yang ditampilkan konsisten dengan jendela presensi pulang
@@ -131,9 +131,14 @@ class PresensiController extends Controller
         // ke label yang lebih mencurigakan supaya admin tidak salah percaya foto adalah hasil kamera live.
         $sumberFoto = $request->hasFile('foto') ? ($request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri') : null;
 
-        // Menghitung pHash HANYA untuk foto dari galeri (foto kamera live tidak perlu dicek kemiripan -
-        // lihat App\Support\ImageHash untuk penjelasan lengkap dan keterbatasannya).
-        ['hash' => $hashFoto, 'mirip' => $fotoMirip] = $sumberFoto === 'galeri' && $fotoPath
+        // Menghitung pHash untuk SETIAP foto yang diunggah, TERLEPAS dari klaim sumber_foto yang dikirim klien
+        // (kamera atau galeri) - lihat App\Support\ImageHash. SEBELUMNYA pHash hanya dihitung ketika sumber_foto
+        // === 'galeri', sehingga klien yang mengirim sumber_foto=kamera (walau file sebenarnya dipilih dari
+        // galeri, mis. lewat DevTools/proxy) sepenuhnya melewati deteksi foto-mirip; nilai sumber_foto berasal
+        // dari klien dan tidak bisa dipercaya sebagai satu-satunya dasar keputusan (perbaikan bug, konsisten
+        // dengan temuan pengujian mengenai celah sumber_foto). Penanda 'mirip' TETAP murni untuk ditinjau admin,
+        // tidak pernah dipakai untuk menolak presensi.
+        ['hash' => $hashFoto, 'mirip' => $fotoMirip] = $fotoPath
             ? $this->hitungKemiripanFoto($karyawan, $fotoPath)
             : ['hash' => null, 'mirip' => false];
 
@@ -202,8 +207,8 @@ class PresensiController extends Controller
         // Menandai sumber foto (kamera/galeri) — lihat penjelasan lengkap pada masuk().
         $sumberFoto = $request->hasFile('foto') ? ($request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri') : null;
 
-        // Menghitung pHash HANYA untuk foto dari galeri — lihat penjelasan lengkap pada masuk().
-        ['hash' => $hashFoto, 'mirip' => $fotoMirip] = $sumberFoto === 'galeri' && $fotoPath
+        // Menghitung pHash untuk SETIAP foto yang diunggah, terlepas dari klaim sumber_foto — lihat penjelasan lengkap pada masuk().
+        ['hash' => $hashFoto, 'mirip' => $fotoMirip] = $fotoPath
             ? $this->hitungKemiripanFoto($karyawan, $fotoPath)
             : ['hash' => null, 'mirip' => false];
 
@@ -247,6 +252,13 @@ class PresensiController extends Controller
             if ($sumberFotoDiklaim === 'galeri' && ! $karyawan->bolehGaleri()) {
                 return ['lat' => null, 'lon' => null, 'error' => 'Anda belum diizinkan menggunakan foto dari Galeri. Gunakan tombol "Buka Kamera", atau hubungi admin jika kamera HP Anda bermasalah.'];
             }
+        } elseif ($request->hasFile('foto')) {
+            // Memvalidasi file 'foto' walau fitur foto selfie SEDANG NONAKTIF, apabila request tetap
+            // menyertakan file - TANPA ini, file yang dikirim langsung ke endpoint (tanpa lewat form, mis.
+            // lewat DevTools/curl) tersimpan apa adanya tanpa pengecekan jenis maupun ukuran sama sekali,
+            // karena masuk()/pulang() menyimpan file berdasarkan hasFile('foto') tanpa syarat (perbaikan
+            // bug, konsisten dengan temuan pengujian mengenai unggahan tidak tervalidasi).
+            $request->validate(['foto' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120']]);
         }
 
         $lat = null;
@@ -353,13 +365,12 @@ class PresensiController extends Controller
         $statusFilter = $request->filled('status') ? $request->input('status') : null;
         $filterLibur = $statusFilter === 'Libur';
 
-        // Mengambil data presensi beserta relasi karyawan dan shift, disaring berdasarkan rentang tanggal dan status jika diisi.
-        // Untuk filter "Libur", disaring dulu ke status mentah Izin/Sakit/Cuti (satu-satunya status yang bisa terkena override Libur Mendadak), baru dipersempit lebih lanjut ke bawah setelah status efektifnya dihitung.
+        // Mengambil data presensi beserta relasi karyawan dan shift, disaring berdasarkan rentang tanggal.
+        // CATATAN: filter Status TIDAK diterapkan di sini sebagai where('status', ...) pada kolom mentah -
+        // lihat penjelasan di bawah pada blok penyaringan status efektif.
         $query = Presensi::with(['karyawan.user', 'shift'])
             ->when($request->filled('dari'), fn ($q) => $q->whereDate('tanggal', '>=', $request->dari))
-            ->when($request->filled('sampai'), fn ($q) => $q->whereDate('tanggal', '<=', $request->sampai))
-            ->when($statusFilter && ! $filterLibur, fn ($q) => $q->where('status', $statusFilter))
-            ->when($filterLibur, fn ($q) => $q->whereIn('status', ['Izin', 'Sakit', 'Cuti']));
+            ->when($request->filled('sampai'), fn ($q) => $q->whereDate('tanggal', '<=', $request->sampai));
 
         // Menentukan cara pengurutan berdasarkan kolom yang dipilih: kolom "shift" diurutkan lewat subquery karena namanya berasal dari tabel relasi, kolom lain diurutkan langsung.
         if ($sort === 'shift') {
@@ -393,14 +404,22 @@ class PresensiController extends Controller
         // App\Support\LiburMendadak) - baris tsb sebelumnya masih tercatat sebagai ajuan Izin/Sakit/Cuti di sini.
         $liburMendadakCache = [];
 
-        // Menangani kondisi ketika kata kunci pencarian "q" diisi DAN/ATAU filter status "Libur" dipilih: seluruh baris
-        // kandidat dimuat penuh, dicocokkan/disaring di PHP (status efektif "Libur" perlu dihitung dulu per baris karena
-        // bukan status mentah), lalu dipaginasi manual.
-        if (($term !== null && $term !== '') || $filterLibur) {
+        // Menangani kondisi ketika kata kunci pencarian "q" diisi DAN/ATAU filter dropdown Status dipilih (apa pun
+        // nilainya): seluruh baris kandidat dimuat penuh, dicocokkan/disaring di PHP terhadap STATUS TAMPILAN
+        // EFEKTIF (bukan kolom 'status' mentah), lalu dipaginasi manual. Filter status TIDAK BOLEH memakai
+        // where('status', ...) pada kolom mentah karena status yang tampil ke pengguna (status_tampilan) bisa
+        // berbeda dari kolom mentahnya - mis. baris berstatus mentah Hadir/Terlambat tanpa jam_pulang yang
+        // jendelanya sudah lewat tampil sebagai "Tidak Presensi" (Alpha), dan baris Izin/Sakit "jaga-jaga" yang
+        // tidak pernah dihadiri tampil sebagai Alpha juga. SEBELUMNYA filter dropdown (selain "Libur") memakai
+        // where('status', ...) pada kolom mentah, sehingga memilih "Hadir" masih menampilkan baris yang sebenarnya
+        // tampil "Tidak Presensi", dan memilih "Alpha" tidak menampilkan baris semacam itu sama sekali
+        // (perbaikan bug, konsisten dengan temuan pengujian mengenai filter Status yang tidak sinkron dengan
+        // status yang ditampilkan).
+        if (($term !== null && $term !== '') || $statusFilter) {
             $kandidat = (clone $query)->get();
 
             // Menghitung status tampilan efektif (termasuk override Alpha untuk baris "jaga-jaga" dan override Libur
-            // Mendadak) lebih dulu untuk setiap kandidat, dipakai untuk menyaring filter "Libur" di bawah maupun
+            // Mendadak) lebih dulu untuk setiap kandidat, dipakai untuk menyaring filter Status di bawah maupun
             // pencocokan kata kunci pada kolom Status.
             $kandidat->each(function (Presensi $p) use (&$liburMendadakCache) {
                 $p->status_tampilan = $this->statusTampilanEfektif($p, $liburMendadakCache);
@@ -423,10 +442,16 @@ class PresensiController extends Controller
                     ->map(fn ($grup) => $grup->first())
                 : collect();
 
-            // Menyaring baris presensi: untuk filter "Libur", hanya baris yang status efektifnya benar-benar berawalan
-            // "Libur" yang diloloskan; kata kunci "q" (jika diisi) dicocokkan ke salah satu kolom yang tampil: keterangan, status, shift, nama karyawan (khusus admin), tanggal, atau kalimat keterangan otomatis.
-            $cocok = $kandidat->filter(function (Presensi $p) use ($term, $role, $statusLabel, $izinJamMap, $filterLibur) {
-                if ($filterLibur && ! str_starts_with((string) $p->status_tampilan, 'Libur')) {
+            // Menyaring baris presensi: untuk filter Status (apa pun nilainya, termasuk "Libur"), hanya baris yang
+            // status TAMPILAN efektifnya cocok yang diloloskan; kata kunci "q" (jika diisi) dicocokkan ke salah
+            // satu kolom yang tampil: keterangan, status, shift, nama karyawan (khusus admin), tanggal, atau
+            // kalimat keterangan otomatis.
+            $cocok = $kandidat->filter(function (Presensi $p) use ($term, $role, $statusLabel, $izinJamMap, $statusFilter, $filterLibur) {
+                if ($filterLibur) {
+                    if (! str_starts_with((string) $p->status_tampilan, 'Libur')) {
+                        return false;
+                    }
+                } elseif ($statusFilter && (string) $p->status_tampilan !== $statusFilter) {
                     return false;
                 }
 
@@ -551,7 +576,15 @@ class PresensiController extends Controller
     {
         ['status' => $statusTampilan, 'sedang_berlangsung' => $sedangBerlangsung] = $this->presensiService->statusTampilan($p);
 
-        if (in_array($p->status, ['Izin', 'Sakit'], true) && $p->jam_masuk === null && ! $sedangBerlangsung) {
+        // Reklasifikasi ke 'Alpha' HANYA berlaku untuk baris "jaga-jaga" yang berasal dari pengajuan Izin/Sakit
+        // berdurasi "Jam" (Sebagian Hari) yang disetujui - karyawan tetap wajib presensi masuk seperti biasa,
+        // sehingga jam_masuk kosong setelah jendelanya tertutup memang berarti Tidak Presensi. Untuk Izin/Sakit
+        // SEHARI PENUH (durasi "Hari"), jam_masuk kosong adalah kondisi NORMAL (karyawan memang tidak wajib
+        // presensi sama sekali pada hari itu) dan TIDAK BOLEH direklasifikasi - perbaikan bug: sebelumnya
+        // syarat durasi "Jam" ini tidak diperiksa sama sekali, sehingga setiap Izin/Sakit sehari penuh yang
+        // sudah lewat tanggalnya salah tertampil sebagai "Tidak Presensi" di Riwayat Presensi.
+        if (in_array($p->status, ['Izin', 'Sakit'], true) && $p->jam_masuk === null && ! $sedangBerlangsung
+            && $this->presensiService->adaIzinJamDisetujuiUntukTanggal($p->karyawan, $p->tanggal)) {
             $statusTampilan = 'Alpha';
         }
 
@@ -820,7 +853,57 @@ class PresensiController extends Controller
             ]);
         }
 
-        $menitTerlambat = $data['menit_terlambat'] ?? 0;
+        // Validasi silang antarkolom (status vs jam vs menit terlambat) - SEBELUMNYA tidak ada sama sekali,
+        // sehingga admin bisa menyimpan kombinasi yang saling bertentangan (mis. status Hadir tanpa jam masuk
+        // sama sekali, status Alpha padahal jam masuk terisi, atau status Terlambat dengan menit_terlambat 0)
+        // yang kemudian ditampilkan apa adanya di Riwayat/Rekap Presensi (perbaikan bug, konsisten dengan
+        // temuan pengujian mengenai validasi koreksi manual). Hanya berlaku untuk kolom yang TIDAK terkunci
+        // hanya-baca ($masukReadonly/$pulangReadonly) - nilai yang sudah direkam sistem lewat presensi
+        // langsung karyawan selalu dianggap benar dan tidak divalidasi ulang di sini.
+        if (! $masukReadonly) {
+            if (in_array($data['status'], ['Hadir', 'Terlambat'], true) && ! $jamMasuk) {
+                return back()->withInput()->withErrors([
+                    'jam_masuk_jam' => 'Jam masuk wajib diisi untuk status Hadir atau Terlambat.',
+                ]);
+            }
+
+            if ($data['status'] === 'Alpha' && $jamMasuk) {
+                return back()->withInput()->withErrors([
+                    'jam_masuk_jam' => 'Status Alpha (Tidak Presensi) berarti karyawan tidak presensi masuk - kosongkan jam masuk, atau ubah statusnya.',
+                ]);
+            }
+
+            // Membatasi tanggal jam masuk yang diinput manual agar tetap sama dengan tanggal baris presensi ini -
+            // baris presensi lain (tanggal berbeda) harus dikoreksi lewat baris presensi miliknya sendiri.
+            if ($jamMasuk && ! $jamMasuk->isSameDay($presensi->tanggal)) {
+                return back()->withInput()->withErrors([
+                    'jam_masuk_tanggal' => 'Tanggal jam masuk harus sama dengan tanggal baris presensi ini ('.$presensi->tanggal->toDateString().').',
+                ]);
+            }
+        }
+
+        if (! $pulangReadonly && $jamPulang) {
+            // Jam pulang boleh berada di tanggal baris ini ATAU esoknya (mengakomodasi lembur lintas tengah
+            // malam yang jam pulangnya sungguh-sungguh terjadi setelah tengah malam), tapi tidak lebih dari itu.
+            $selisihHari = $presensi->tanggal->copy()->startOfDay()->diffInDays($jamPulang->copy()->startOfDay(), false);
+            if ($selisihHari < 0 || $selisihHari > 1) {
+                return back()->withInput()->withErrors([
+                    'jam_pulang_tanggal' => 'Tanggal jam pulang harus sama dengan tanggal baris presensi ini ('.$presensi->tanggal->toDateString().') atau esoknya.',
+                ]);
+            }
+        }
+
+        // Menentukan menit_terlambat final: HANYA relevan untuk status Terlambat (dan wajib > 0 agar tidak
+        // kontradiktif dengan keterangan otomatis - lihat perbaikan terkait pada PresensiService::presensiMasuk());
+        // untuk status Hadir/Alpha nilainya SELALU dipaksa 0, mengabaikan input manual, karena menit keterlambatan
+        // tidak relevan untuk kedua status tsb (perbaikan bug: sebelumnya nilai input apa pun diterima mentah-mentah
+        // untuk status mana pun).
+        if ($data['status'] === 'Terlambat' && (int) ($data['menit_terlambat'] ?? 0) < 1) {
+            return back()->withInput()->withErrors([
+                'menit_terlambat' => 'Menit terlambat wajib diisi minimal 1 untuk status Terlambat.',
+            ]);
+        }
+        $menitTerlambat = $data['status'] === 'Terlambat' ? (int) $data['menit_terlambat'] : 0;
 
         // Menentukan kalimat keterangan final: memakai input manual admin apabila diisi, atau menghitung ulang kalimat otomatis berdasarkan data hasil koreksi.
         $keterangan = filled($data['keterangan'] ?? null)

@@ -150,11 +150,24 @@ class HariLiburController extends Controller
         $data = $this->validasi($request);
 
         // Menyimpan data Hari Libur baru ke dalam database.
-        HariLibur::create($data);
+        $baru = HariLibur::create($data);
+
+        // Memberi peringatan dini (bukan penolakan) apabila Hari Libur yang baru saja disimpan akan sepenuhnya
+        // "tertutupi" oleh Hari Libur lain yang prioritasnya lebih tinggi (lihat HariLibur::tertutupiJenisLain()
+        // dan CATATAN PERUBAHAN ATURAN di atas model HariLibur) - sebelumnya method ini sudah ditulis namun
+        // tidak pernah benar-benar dipanggil dari mana pun (perbaikan kode tidak terpakai).
+        $tertutupi = $baru->tertutupiJenisLain();
 
         // Menampilkan pesan sukses; apabila tanggal ini pernah dipakai lalu dihapus, gabungkan dengan info riwayat tsb (lihat validasi()).
         $riwayat = session()->pull('info_riwayat_libur');
-        $riwayat ? Toast::info('Hari libur berhasil ditambahkan. ' . $riwayat) : Toast::success('Hari libur berhasil ditambahkan.');
+        $pesan = 'Hari libur berhasil ditambahkan.';
+        if ($riwayat) {
+            $pesan .= ' ' . $riwayat;
+        }
+        if ($tertutupi) {
+            $pesan .= " Perhatian: pada tanggal-tanggal yang beririsan, Hari Libur berjenis \"{$tertutupi}\" akan lebih diprioritaskan tampil di Rekap Presensi.";
+        }
+        ($riwayat || $tertutupi) ? Toast::info($pesan) : Toast::success($pesan);
 
         return redirect()->route('hari-libur.index');
     }
@@ -195,9 +208,19 @@ class HariLiburController extends Controller
         // Memperbarui data Hari Libur dengan data yang sudah divalidasi.
         $hari_libur->update($data);
 
+        // Peringatan dini yang sama seperti pada store() - lihat penjelasan lengkap di sana.
+        $tertutupi = $hari_libur->fresh()->tertutupiJenisLain();
+
         // Menampilkan pesan sukses; apabila tanggal ini pernah dipakai lalu dihapus, gabungkan dengan info riwayat tsb (lihat validasi()).
         $riwayat = session()->pull('info_riwayat_libur');
-        $riwayat ? Toast::info('Hari libur berhasil diperbarui. ' . $riwayat) : Toast::success('Hari libur berhasil diperbarui.');
+        $pesan = 'Hari libur berhasil diperbarui.';
+        if ($riwayat) {
+            $pesan .= ' ' . $riwayat;
+        }
+        if ($tertutupi) {
+            $pesan .= " Perhatian: pada tanggal-tanggal yang beririsan, Hari Libur berjenis \"{$tertutupi}\" akan lebih diprioritaskan tampil di Rekap Presensi.";
+        }
+        ($riwayat || $tertutupi) ? Toast::info($pesan) : Toast::success($pesan);
 
         return redirect()->route('hari-libur.index');
     }

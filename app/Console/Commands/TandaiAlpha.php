@@ -12,7 +12,7 @@ class TandaiAlpha extends Command
     // Menentukan nama perintah artisan beserta opsi --tanggal (satu tanggal spesifik) dan --hari (jumlah hari ke belakang untuk catch-up).
     protected $signature = 'presensi:tandai-alpha
         {--tanggal= : Hanya periksa satu tanggal shift tertentu, format Y-m-d (mengabaikan --hari)}
-        {--hari=3 : Jumlah hari ke belakang (dihitung dari HARI INI, termasuk hari ini) yang diperiksa setiap kali dijalankan, untuk catch-up kalau scheduler sempat berhenti}';
+        {--hari=14 : Jumlah hari ke belakang (dihitung dari HARI INI, termasuk hari ini) yang diperiksa setiap kali dijalankan, untuk catch-up kalau scheduler sempat berhenti}';
 
     protected $description = 'Menandai karyawan yang tidak presensi masuk dan tidak sedang izin sebagai Alpha (sedang berlangsung/Tidak Presensi), sejak jam masuk shift mereka terlewati';
 

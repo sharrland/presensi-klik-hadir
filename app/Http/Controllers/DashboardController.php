@@ -280,7 +280,19 @@ class DashboardController extends Controller
     {
         ['status' => $statusTampilan, 'sedang_berlangsung' => $sedangBerlangsung] = $this->presensiService->statusTampilan($p);
 
-        if (in_array($p->status, ['Izin', 'Sakit'], true) && $p->jam_masuk === null && ! $sedangBerlangsung) {
+        $izinJam = Izin::whereIn('jenis', ['Izin', 'Sakit'])
+            ->where('durasi', 'Jam')
+            ->where('id_karyawan', $p->id_karyawan)
+            ->where('status', 'Disetujui')
+            ->whereDate('tanggal_mulai', $p->tanggal)
+            ->latest('id_izin')
+            ->first();
+
+        // Reklasifikasi ke 'Alpha' HANYA berlaku untuk baris "jaga-jaga" Izin/Sakit durasi "Jam" (Sebagian Hari,
+        // $izinJam terisi) - lihat penjelasan lengkap pada PresensiController::statusTampilanEfektif(). Izin/Sakit
+        // SEHARI PENUH (durasi "Hari") TIDAK BOLEH direklasifikasi karena jam_masuk kosong memang kondisi normal
+        // untuk pengajuan tsb (perbaikan bug: sebelumnya syarat durasi "Jam" ini tidak diperiksa sama sekali).
+        if (in_array($p->status, ['Izin', 'Sakit'], true) && $p->jam_masuk === null && ! $sedangBerlangsung && $izinJam) {
             $statusTampilan = 'Alpha';
         }
 
@@ -291,14 +303,6 @@ class DashboardController extends Controller
                 $statusTampilan = "Libur {$liburMendadak->jenis_libur}";
             }
         }
-
-        $izinJam = Izin::whereIn('jenis', ['Izin', 'Sakit'])
-            ->where('durasi', 'Jam')
-            ->where('id_karyawan', $p->id_karyawan)
-            ->where('status', 'Disetujui')
-            ->whereDate('tanggal_mulai', $p->tanggal)
-            ->latest('id_izin')
-            ->first();
 
         // (4) Menyembunyikan status utama (badge Izin/Sakit mentah) untuk baris "jaga-jaga" Sebagian Hari yang
         // tanggal presensinya BELUM TIBA - konsisten dengan PresensiController::riwayat()/dataDetailPresensi():

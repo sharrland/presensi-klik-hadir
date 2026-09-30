@@ -64,10 +64,10 @@ class LaporanController extends Controller
         return array_map(fn ($k) => [...$k, ...self::WARNA[$k['warna']]], $daftar);
     }
 
-    // Mengamankan nilai sel sebelum ditulis ke berkas ekspor (Excel), dengan menambahkan tanda kutip apabila nilai diawali karakter formula (=, +, -, @), untuk mencegah celah formula injection saat dibuka di Excel/Sheets.
+    // Mengamankan nilai sel sebelum ditulis ke berkas ekspor (Excel), dengan menambahkan tanda kutip apabila nilai diawali karakter formula (=, +, -, @) ATAU karakter tab/carriage-return (keduanya juga bisa ditafsirkan Excel sebagai awalan formula pada sejumlah versi/parser), untuk mencegah celah formula injection saat dibuka di Excel/Sheets.
     private static function amankanSel(mixed $nilai): mixed
     {
-        return is_string($nilai) && preg_match('/^[=+\-@]/', $nilai) ? "'" . $nilai : $nilai;
+        return is_string($nilai) && preg_match('/^[=+\-@\t\r]/', $nilai) ? "'" . $nilai : $nilai;
     }
 
     // Menampilkan label keterangan untuk satu kode presensi harian, diambil dari daftar keteranganKode() agar konsisten dengan legenda cetak/web.

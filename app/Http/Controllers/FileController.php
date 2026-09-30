@@ -29,6 +29,13 @@ class FileController extends Controller
         // Membatasi akses bukti izin hanya untuk admin atau karyawan pemilik pengajuan tsb.
         $this->authorizeIzin($izin);
 
+        // Memastikan pengajuan ini benar-benar memiliki lampiran sebelum menyentuh Storage sama sekali -
+        // Storage::exists() men-throw TypeError (bukan mengembalikan false) ketika diberi path null, sehingga
+        // TANPA pengecekan ini di awal, membuka URL bukti untuk pengajuan yang tidak melampirkan apa pun
+        // menghasilkan HTTP 500 alih-alih 404 yang seharusnya (perbaikan bug, lihat temuan pengujian mengenai
+        // FileController::serveBukti()).
+        abort_unless($izin->bukti, 404);
+
         // Menentukan disk tempat file bukti tersimpan. File baru disimpan di disk 'presensi_private'
         // (di luar storage/app/public, sehingga tidak pernah ter-expose lewat symlink public/storage).
         // Fallback ke disk 'public' hanya untuk file LAMA yang sempat tersimpan di sana sebelum
@@ -36,10 +43,14 @@ class FileController extends Controller
         // catatan migrasi data di akhir file ini).
         $disk = Storage::disk('presensi_private')->exists($izin->bukti) ? 'presensi_private' : 'public';
 
-        // Memastikan file bukti terdaftar dan benar-benar tersedia di storage sebelum disajikan.
-        abort_unless($izin->bukti && Storage::disk($disk)->exists($izin->bukti), 404);
+        // Memastikan file bukti benar-benar tersedia di storage sebelum disajikan.
+        abort_unless(Storage::disk($disk)->exists($izin->bukti), 404);
 
-        $pathAsli = Storage::disk($disk)->path($izin->bukti);
+        // Storage::disk() bertipe kembalian Filesystem (kontrak) yang tidak mendeklarasikan path(); implementasi aslinya
+        // (FilesystemAdapter) memilikinya, sehingga anotasi tipe ini hanya untuk menghilangkan peringatan IDE (P1013).
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $diskBukti */
+        $diskBukti = Storage::disk($disk);
+        $pathAsli = $diskBukti->path($izin->bukti);
         $namaFile = $izin->namaBuktiFile();
 
         // Menentukan cara penyajian file: diunduh sebagai attachment atau ditampilkan inline di dalam halaman.
@@ -65,7 +76,11 @@ class FileController extends Controller
         // Memastikan path foto tersimpan dan benar-benar tersedia di storage sebelum disajikan.
         abort_unless($path && Storage::disk($disk)->exists($path), 404);
 
-        return response()->file(Storage::disk($disk)->path($path));
+        // Anotasi tipe agar path() dikenali IDE (P1013); implementasi aslinya FilesystemAdapter.
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $diskFoto */
+        $diskFoto = Storage::disk($disk);
+
+        return response()->file($diskFoto->path($path));
     }
 
     // ------------------------------------------------------------------------------------------------

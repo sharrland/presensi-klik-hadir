@@ -127,7 +127,7 @@ class IzinController extends Controller
             'jenis' => ['required', 'in:Izin,Sakit,Cuti'],
             'durasi' => ['required', 'in:Hari,Jam'],
             'tanggal_mulai' => ['required', 'date'],
-            'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai'],
+            'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai', $this->aturanRentangMaksimal()],
             'jam_mulai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam'],
             'jam_selesai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam', 'after:jam_mulai'],
             'alasan' => ['nullable', 'string'],
@@ -350,7 +350,7 @@ class IzinController extends Controller
             'jenis' => ['required', 'in:Izin,Sakit,Cuti'],
             'durasi' => ['required', 'in:Hari,Jam'],
             'tanggal_mulai' => ['required', 'date'],
-            'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai'],
+            'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai', $this->aturanRentangMaksimal()],
             'jam_mulai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam'],
             'jam_selesai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam', 'after:jam_mulai'],
             'alasan' => ['nullable', 'string'],
@@ -481,6 +481,32 @@ class IzinController extends Controller
                 'selesai_lembur' => 'Jam selesai lembur tidak boleh melewati 24 jam dari jam mulai lembur.',
             ]);
         }
+    }
+
+    // Membatasi rentang tanggal_mulai s.d. tanggal_selesai pada SATU pengajuan Izin/Sakit/Cuti maksimal 31 hari
+    // (inklusif). Tanpa batas ini, rentang yang sangat panjang (mis. bertahun-tahun, baik akibat kesalahan input
+    // maupun disengaja) akan membuat tandaiPresensi() melakukan iterasi per-hari dalam jumlah besar begitu
+    // pengajuan disetujui, berisiko lambat/timeout serta membanjiri tabel presensi dengan baris yang tidak wajar
+    // (perbaikan bug, konsisten dengan temuan pengujian mengenai rentang pengajuan yang tidak dibatasi). Nilai
+    // 31 hari dipilih agar tetap mengakomodasi cuti tahunan/cuti besar yang wajar.
+    private function aturanRentangMaksimal(int $maksimalHari = 31): \Closure
+    {
+        return function (string $attribute, mixed $value, \Closure $fail) use ($maksimalHari) {
+            $mulai = request()->input('tanggal_mulai');
+            if (! $mulai || ! $value) {
+                return;
+            }
+
+            try {
+                $jumlahHari = Carbon::parse($mulai)->diffInDays(Carbon::parse($value)) + 1;
+            } catch (\Throwable) {
+                return;
+            }
+
+            if ($jumlahHari > $maksimalHari) {
+                $fail("Rentang tanggal pengajuan maksimal {$maksimalHari} hari (saat ini {$jumlahHari} hari). Ajukan secara bertahap untuk rentang yang lebih panjang.");
+            }
+        };
     }
 
     private function validasiDurasiJam(array $data, ?\App\Models\Shift $shift = null): ?string
@@ -698,19 +724,30 @@ class IzinController extends Controller
     // Memproses keputusan atas suatu pengajuan (disetujui/ditolak), termasuk menandai baris presensi terkait apabila pengajuan Izin/Sakit/Cuti disetujui.
     private function putuskan(Izin $izin, string $status): void
     {
-        // Dibungkus transaksi + row lock (lockForUpdate) agar dua permintaan Setujui/Tolak terhadap pengajuan yang sama
-        // yang terkirim nyaris bersamaan tidak sama-sama lolos pengecekan status "Menunggu" sebelum salah satunya
-        // memproses (perbaikan race condition, lihat temuan E15 pada laporan pengujian).
-        $diproses = \Illuminate\Support\Facades\DB::transaction(function () use ($izin, $status) {
+        // Dibungkus SATU transaksi + row lock (lockForUpdate) yang mencakup baik perubahan status pengajuan
+        // MAUPUN penandaan baris presensi terkait (tandaiPresensi()/tandaiPresensiJam()), agar keduanya
+        // selalu berhasil atau gagal bersama-sama. Sebelumnya tandaiPresensi() dijalankan DI LUAR transaksi
+        // status: apabila terjadi kegagalan di tengah penandaan presensi (mis. galat basis data pada salah
+        // satu tanggal dalam rentang), pengajuan sudah terlanjur berstatus "Disetujui" namun baris presensinya
+        // tidak lengkap, dan tidak bisa diulang lagi karena status bukan "Menunggu" lagi (perbaikan bug,
+        // konsisten dengan temuan pengujian mengenai konsistensi transaksi persetujuan).
+        [$diproses, $terlewati] = \Illuminate\Support\Facades\DB::transaction(function () use ($izin, $status) {
             $terkini = Izin::whereKey($izin->getKey())->lockForUpdate()->first();
 
             if (! $terkini || $terkini->status !== 'Menunggu') {
-                return null;
+                return [null, 0];
             }
 
             $terkini->update(['status' => $status]);
 
-            return $terkini;
+            // Menandai baris presensi sesuai rentang tanggal pengajuan apabila pengajuan Izin/Sakit/Cuti
+            // disetujui, masih di dalam transaksi yang sama. Pengajuan Lembur tidak mengubah status presensi
+            // kehadiran karena lembur adalah tambahan di luar shift normal.
+            $terlewati = ($status === 'Disetujui' && $terkini->jenis !== 'Lembur')
+                ? $this->tandaiPresensi($terkini)
+                : 0;
+
+            return [$terkini, $terlewati];
         });
 
         // Memastikan pengajuan masih berstatus "Menunggu" sebelum diproses, agar tidak diproses dua kali.
@@ -727,12 +764,6 @@ class IzinController extends Controller
             Toast::success($status === 'Disetujui' ? 'Pengajuan lembur disetujui.' : 'Pengajuan lembur ditolak.');
 
             return;
-        }
-
-        // Menandai baris presensi sesuai rentang tanggal pengajuan apabila pengajuan Izin/Sakit/Cuti disetujui.
-        $terlewati = 0;
-        if ($status === 'Disetujui') {
-            $terlewati = $this->tandaiPresensi($izin);
         }
 
         // Menampilkan pesan sukses, disertai jumlah hari yang dilewati apabila ada tanggal yang sudah memiliki kehadiran nyata sebelumnya.
@@ -785,6 +816,18 @@ class IzinController extends Controller
                         'id_shift' => $karyawan->id_shift,
                         'status' => $statusPresensi,
                         'keterangan' => "{$izin->jenis}: {$izin->alasan}",
+                        // Mengosongkan kolom sisi "pulang" apabila baris yang ditimpa sebelumnya berupa baris
+                        // "TM" (jam_pulang terisi tanpa jam_masuk, mis. dari presensiPulang() tanpa presensi
+                        // masuk) - tanpa ini, baris hasil timpaan tetap kontradiktif: berstatus Izin/Sakit/Cuti
+                        // namun masih memiliki jam_pulang/foto_pulang peninggalan (perbaikan bug, konsisten
+                        // dengan temuan pengujian mengenai baris TM yang tertimpa persetujuan izin).
+                        'jam_pulang' => null,
+                        'foto_pulang' => null,
+                        'sumber_foto_pulang' => null,
+                        'phash_foto_pulang' => null,
+                        'foto_pulang_mirip_sebelumnya' => false,
+                        'latitude_pulang' => null,
+                        'longitude_pulang' => null,
                     ]
                 );
             } else {
@@ -823,6 +866,15 @@ class IzinController extends Controller
             [
                 'id_shift' => $karyawan->id_shift,
                 'status' => $izin->jenis === 'Sakit' ? 'Sakit' : 'Izin',
+                // Lihat catatan yang sama pada tandaiPresensi(): mengosongkan sisa kolom "pulang" apabila baris
+                // yang ditimpa sebelumnya berupa baris "TM" peninggalan presensiPulang() tanpa presensi masuk.
+                'jam_pulang' => null,
+                'foto_pulang' => null,
+                'sumber_foto_pulang' => null,
+                'phash_foto_pulang' => null,
+                'foto_pulang_mirip_sebelumnya' => false,
+                'latitude_pulang' => null,
+                'longitude_pulang' => null,
             ]
         );
 

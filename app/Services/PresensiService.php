@@ -39,14 +39,47 @@ class PresensiService
     }
 
     // Mengambil data presensi karyawan untuk shift-day yang sedang berlaku berdasarkan tanggalAcuan(), bukan sekadar tanggal kalender hari ini.
+    //
+    // PENANGANAN LEMBUR LINTAS TENGAH MALAM: apabila belum ada baris presensi untuk tanggal kalender acuan
+    // (biasanya hari ini), TETAPI shift-day SEBELUMNYA memiliki baris yang sudah presensi masuk namun belum
+    // presensi pulang DAN baris tsb punya pengajuan Lembur Disetujui yang jam selesainya (dengan penyesuaian
+    // lintas tengah malam, lihat jamSelesaiLemburDisetujuiUntuk()) menembus ke tanggal acuan sekarang, maka
+    // baris shift-day SEBELUMNYA itulah yang masih dianggap "hari ini" - karyawan tetap diarahkan menyelesaikan
+    // presensi pulang untuk baris tsb, alih-alih dianggap belum presensi sama sekali pada tanggal baru
+    // (perbaikan bug: tanpa ini, begitu tanggal kalender berganti di tengah lembur, karyawan tidak bisa lagi
+    // presensi pulang untuk shift kemarin sama sekali).
     public function presensiHariIni(Karyawan $karyawan, ?Carbon $tanggal = null): ?Presensi
     {
         $tanggal ??= Carbon::now();
         $acuan = $this->tanggalAcuan($karyawan->shift, $tanggal);
 
-        return Presensi::where('id_karyawan', $karyawan->id_karyawan)
+        $presensi = Presensi::where('id_karyawan', $karyawan->id_karyawan)
             ->whereDate('tanggal', $acuan->toDateString())
             ->first();
+
+        return $presensi ?? $this->presensiKemarinYangMasihLembur($karyawan, $acuan);
+    }
+
+    // Mencari baris presensi shift-day KEMARIN (relatif terhadap $acuan) yang masih dianggap "berlaku" karena
+    // lembur lintas tengah malamnya belum berakhir - lihat catatan lengkap pada presensiHariIni(). Dipakai baik
+    // oleh presensiHariIni() (untuk keperluan tampilan/gating tombol) maupun presensiPulang() (agar baris yang
+    // di-update benar-benar baris kemarin ini, bukan membuat baris baru untuk tanggal acuan sekarang).
+    private function presensiKemarinYangMasihLembur(Karyawan $karyawan, Carbon $acuan): ?Presensi
+    {
+        $kemarin = $acuan->copy()->subDay();
+        $presensiKemarin = Presensi::where('id_karyawan', $karyawan->id_karyawan)
+            ->whereDate('tanggal', $kemarin->toDateString())
+            ->whereNotNull('jam_masuk')
+            ->whereNull('jam_pulang')
+            ->first();
+
+        if (! $presensiKemarin) {
+            return null;
+        }
+
+        $jamSelesaiLembur = $this->jamSelesaiLemburDisetujuiUntuk($presensiKemarin);
+
+        return ($jamSelesaiLembur && $jamSelesaiLembur->isFuture()) ? $presensiKemarin : null;
     }
 
     // Menentukan apakah karyawan sudah melakukan presensi masuk, berdasarkan terisinya kolom jam_masuk pada baris presensi.
@@ -221,7 +254,11 @@ class PresensiService
     // di sini - karyawan tetap mengikuti jam pulang shift seperti hari biasa lewat bisaPresensiPulang().
     public function sedangDalamIzinJamDisetujui(Karyawan $karyawan, ?Presensi $presensi = null): bool
     {
-        $acuan = $this->tanggalAcuan($karyawan->shift, Carbon::now());
+        // Memakai tanggal baris presensi ($presensi->tanggal) sebagai acuan apabila tersedia, bukan selalu
+        // tanggal kalender "hari ini" - penting untuk shift-day yang masih berjalan tepat setelah tengah malam
+        // akibat lembur lintas hari (lihat presensiHariIni()), agar pengajuan izin yang tersimpan di tanggal
+        // shift-day tsb (bukan tanggal kalender baru) tetap ditemukan.
+        $acuan = $presensi?->tanggal ?? $this->tanggalAcuan($karyawan->shift, Carbon::now());
         $now = Carbon::now();
         $shift = $this->shiftEfektifUntuk($karyawan, $presensi);
         $bufferAkhir = $shift->buffer_akhir ?? 0;
@@ -263,7 +300,9 @@ class PresensiService
     // Menentukan apakah karyawan memiliki pengajuan Lembur yang SUDAH DISETUJUI untuk shift-day ini, dan waktu sekarang sudah mencapai jam akhir lembur dikurangi buffer_akhir shift, sehingga presensi pulang dapat dibuka mengikuti jadwal lembur (bukan jam pulang shift biasa).
     public function sedangDalamLemburDisetujui(Karyawan $karyawan, ?Presensi $presensi = null): bool
     {
-        $acuan = $this->tanggalAcuan($karyawan->shift, Carbon::now());
+        // Memakai tanggal baris presensi ($presensi->tanggal) sebagai acuan apabila tersedia - lihat catatan
+        // yang sama pada sedangDalamIzinJamDisetujui().
+        $acuan = $presensi?->tanggal ?? $this->tanggalAcuan($karyawan->shift, Carbon::now());
         $now = Carbon::now();
         $shift = $this->shiftEfektifUntuk($karyawan, $presensi);
         $bufferAkhir = $shift->buffer_akhir ?? 0;
@@ -282,6 +321,20 @@ class PresensiService
                 $jamSelesaiLembur = $acuan->copy()->setTimeFromTimeString(
                     Carbon::parse($izin->jam_selesai)->format('H:i:s')
                 );
+
+                // Menggeser ke hari berikutnya apabila jam selesai lembur lebih kecil atau sama dengan jam
+                // mulainya (lembur lintas tengah malam) - HARUS konsisten dengan jamSelesaiLemburDisetujuiUntuk(),
+                // yang sudah lebih dulu menangani kasus ini. Tanpa penyesuaian ini, lembur lintas tengah malam
+                // (mis. 22:00-00:30) akan dihitung selesai pukul 00:30 PAGI HARI YANG SAMA (bukan esoknya),
+                // membuat jendela presensi pulang seolah terbuka sepanjang hari alih-alih hanya menjelang
+                // tengah malam (perbaikan bug, konsisten dengan T-01 pada laporan pengujian).
+                if ($izin->jam_mulai) {
+                    $jamMulai = Carbon::parse($izin->jam_mulai)->format('H:i:s');
+                    if (Carbon::parse($izin->jam_selesai)->format('H:i:s') <= $jamMulai) {
+                        $jamSelesaiLembur->addDay();
+                    }
+                }
+
                 $mulaiTampilPulang = $jamSelesaiLembur->copy()->subMinutes($bufferAkhir);
 
                 return $now->greaterThanOrEqualTo($mulaiTampilPulang);
@@ -295,7 +348,7 @@ class PresensiService
     // jam_mulai untuk menentukan kapan tombol Presensi Pulang mulai tampil pada kondisi ini.
     public function izinJamSampaiAkhirShiftDisetujui(Karyawan $karyawan, ?Presensi $presensi = null): ?Izin
     {
-        $acuan = $this->tanggalAcuan($karyawan->shift, Carbon::now());
+        $acuan = $presensi?->tanggal ?? $this->tanggalAcuan($karyawan->shift, Carbon::now());
         $shift = $this->shiftEfektifUntuk($karyawan, $presensi);
         $jamPulangShift = $shift->jam_pulang ? Carbon::parse($shift->jam_pulang)->format('H:i:s') : null;
 
@@ -318,9 +371,11 @@ class PresensiService
     // Mengambil pengajuan Lembur yang sudah Disetujui untuk shift-day ini, tanpa mempedulikan jam berapa sekarang.
     // Dipakai untuk menyusun pesan penantian presensi pulang (sebelum jendela buffer_akhir tercapai), berbeda
     // dengan sedangDalamLemburDisetujui() yang baru bernilai true setelah jendela buffer_akhir tercapai.
-    public function lemburDisetujui(Karyawan $karyawan): ?Izin
+    public function lemburDisetujui(Karyawan $karyawan, ?Presensi $presensi = null): ?Izin
     {
-        $acuan = $this->tanggalAcuan($karyawan->shift, Carbon::now());
+        // Memakai tanggal baris presensi ($presensi->tanggal) sebagai acuan apabila tersedia - lihat catatan
+        // yang sama pada sedangDalamIzinJamDisetujui()/sedangDalamLemburDisetujui().
+        $acuan = $presensi?->tanggal ?? $this->tanggalAcuan($karyawan->shift, Carbon::now());
 
         return Izin::where('id_karyawan', $karyawan->id_karyawan)
             ->where('jenis', 'Lembur')
@@ -384,7 +439,7 @@ class PresensiService
         // pulang shift selalu lebih awal dari jam selesai lembur). Tanpa pengecualian ini, karyawan yang lemburnya
         // sudah disetujui admin tetap bisa presensi pulang tepat di jam pulang shift seolah tidak ada lembur -
         // perbaikan bug: tombol Presensi Pulang aktif prematur untuk karyawan dengan lembur disetujui.
-        if ($this->lemburDisetujui($karyawan)) {
+        if ($this->lemburDisetujui($karyawan, $presensi)) {
             return false;
         }
 
@@ -505,7 +560,12 @@ class PresensiService
             // shift itu sendiri - toleransi adalah masa tenggang yang tidak dihitung sebagai keterlambatan,
             // jadi begitu batas toleransi terlampaui, hitungan menit terlambat dimulai dari nol lagi di titik
             // itu (bukan sudah membawa menit toleransi di dalamnya).
-            $menitTerlambat = $terlambat ? $now->diffInMinutes($batasHadir) : 0;
+            // Dibulatkan ke ATAS (bukan default diffInMinutes yang membulatkan ke bawah), dengan minimum 1 menit
+            // begitu $terlambat bernilai true - tanpa ini, keterlambatan di bawah satu menit penuh (mis. batas
+            // toleransi 08:15:00, masuk 08:15:30) tersimpan sebagai status Terlambat dengan menit_terlambat=0,
+            // membuat keterangan otomatis salah menyebut "Masuk tepat waktu" walau statusnya Terlambat
+            // (perbaikan bug, konsisten dengan temuan pengujian boundary value).
+            $menitTerlambat = $terlambat ? max(1, (int) ceil($batasHadir->diffInSeconds($now) / 60)) : 0;
         }
 
         return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $terlambat, $menitTerlambat, $jadwal) {
@@ -567,6 +627,14 @@ class PresensiService
         $shift = $karyawan->shift;
         $acuan = $this->tanggalAcuan($shift, $now);
 
+        // Menentukan tanggal baris presensi yang akan diperbarui: tanggal acuan sekarang, KECUALI shift-day
+        // kemarin masih berlaku karena lembur lintas tengah malamnya belum berakhir (lihat
+        // presensiKemarinYangMasihLembur()/presensiHariIni()) - tanpa ini, presensi pulang yang terjadi setelah
+        // tengah malam akan salah membuat baris BARU untuk tanggal hari ini alih-alih memperbarui baris shift
+        // kemarin yang sebenarnya masih berjalan (perbaikan bug, konsisten dengan T-01 pada laporan pengujian).
+        $presensiKemarin = $this->presensiKemarinYangMasihLembur($karyawan, $acuan);
+        $acuan = $presensiKemarin?->tanggal ?? $acuan;
+
         return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip) {
             // Mengunci baris presensi hari ini (jika ada) selama transaksi berlangsung, sehingga request lain yang bersamaan harus menunggu.
             $presensi = Presensi::where('id_karyawan', $karyawan->id_karyawan)
@@ -614,7 +682,16 @@ class PresensiService
     }
 
     // Menjalankan proses penandaan Alpha otomatis untuk karyawan aktif yang tidak presensi masuk, mencakup satu tanggal tunggal atau rentang beberapa hari ke belakang termasuk hari ini.
-    public function tandaiAlphaOtomatis(int $jumlahHari = 3, ?Carbon $tanggalTunggal = null): int
+    // $jumlahHari default dinaikkan dari 3 menjadi 14 sebagai jaring pengaman tambahan: nilai ini HANYA relevan
+    // ketika scheduler (cron) TIDAK berjalan sama sekali (mis. hosting tanpa cron terkonfigurasi) sehingga
+    // satu-satunya jalur yang tersisa adalah middleware TandaiAlphaOtomatis (dipicu oleh aktivitas login), atau
+    // ketika command dijalankan manual tanpa opsi --hari. Selama scheduler hourly berjalan normal, jendela 3
+    // hari sebelumnya sudah lebih dari cukup (tumpang tindih ~72x per hari); 14 hari dipilih agar tetap
+    // menutup celah realistis seperti cron yang sempat berhenti selama akhir pekan panjang/hari libur beruntun
+    // tanpa ada admin/karyawan yang login sama sekali, dengan biaya tambahan yang masih murah (hanya menambah
+    // jumlah hari yang diperiksa per karyawan aktif, bukan query yang berat) - perbaikan bug, konsisten dengan
+    // temuan pengujian mengenai jendela penandaan Alpha otomatis yang terlalu sempit.
+    public function tandaiAlphaOtomatis(int $jumlahHari = 14, ?Carbon $tanggalTunggal = null): int
     {
         // Menentukan daftar tanggal yang akan diperiksa: satu tanggal tunggal jika diisi, atau rentang beberapa hari ke belakang dari hari ini.
         $daftarTanggal = $tanggalTunggal

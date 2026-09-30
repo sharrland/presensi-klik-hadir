@@ -72,8 +72,13 @@ class AuthController extends Controller
     // Menangani proses logout dengan menghapus data sesi login dan mengarahkan pengguna kembali ke halaman login.
     public function logout(Request $request): RedirectResponse
     {
-        $request->session()->forget('auth_user');
-        $request->session()->regenerate();
+        // Memakai invalidate() (menghapus SELURUH data sesi, bukan hanya kunci 'auth_user') + regenerateToken()
+        // (token CSRF ikut diperbarui) alih-alih sekadar forget()+regenerate() - SEBELUMNYA data sesi lain di
+        // luar 'auth_user' (mis. nilai sementara apa pun yang sempat tersimpan) berpotensi bertahan melewati
+        // proses logout, dan token CSRF lama masih tetap valid (perbaikan bug, konsisten dengan temuan
+        // pengujian mengenai proses logout yang tidak benar-benar membersihkan sesi).
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
 
         return redirect()->route('login')->with('toast', [
             'type' => 'info',
