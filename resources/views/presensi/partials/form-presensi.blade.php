@@ -5,14 +5,16 @@
       laptop/webcam, dengan fallback pilih dari galeri kalau kamera tidak bisa diakses. Kalau Tidak,
       presensi cukup klik tombol.
     - $pengaturan->gunakan_radius_lokasi: menentukan apakah koordinat GPS browser diambil dulu
-      (otomatis saat form dimuat) dan dikirim sebagai hidden input; validasi radius dilakukan di
-      server (lihat PresensiController).
+      (otomatis saat form dimuat; browser memilih pembacaan dengan akurasi terbaik selama maksimal
+      ±15 detik) dan dikirim sebagai hidden input; validasi radius dilakukan di server (lihat
+      PresensiController). Formulir dikirim lewat fetch() (lihat presensi.js) sehingga bila presensi
+      ditolak, pesannya tampil di formulir dan foto yang sudah diambil tidak hilang.
 
     Params: $aksi (route url), $label, $ikon, $tombolKelas
 --}}
 <form method="POST" action="{{ $aksi }}" enctype="multipart/form-data"
-    x-data="presensiForm({{ $pengaturan->gunakan_radius_lokasi ? 'true' : 'false' }}, {{ $pengaturan->gunakan_foto_selfie ? 'true' : 'false' }}, {{ ($bolehGaleri ?? false) ? 'true' : 'false' }})"
-    @submit="mengirim = true">
+    x-data='presensiForm({{ $pengaturan->gunakan_radius_lokasi ? 'true' : 'false' }}, {{ $pengaturan->gunakan_foto_selfie ? 'true' : 'false' }}, {{ ($bolehGaleri ?? false) ? 'true' : 'false' }}, @json(['lat' => $pengaturan->latitude, 'lon' => $pengaturan->longitude, 'radius' => $pengaturan->radiusMeter()]))'
+    @submit.prevent="kirim()">
     @csrf
     {{-- Menyediakan hidden input untuk mengirim koordinat GPS (latitude, longitude, accuracy) bersama form. --}}
     <input type="hidden" name="latitude" x-model="latitude">
@@ -74,24 +76,33 @@
         </div>
     @endif
 
-    {{-- Menampilkan status pengambilan lokasi GPS ketika fitur radius lokasi diaktifkan. --}}
+    {{-- Menampilkan status pengambilan lokasi GPS ketika fitur radius lokasi diaktifkan: sedang mencari (beserta akurasi saat ini), siap (beserta akurasi dan jarak ke titik presensi), atau gagal/kurang akurat (beserta langkah perbaikannya). Tombol "Perbarui Lokasi" mencari ulang tanpa memuat ulang halaman. --}}
     @if($pengaturan->gunakan_radius_lokasi)
-        <div class="mb-4 text-caption">
+        <div class="mb-4 text-caption space-y-1.5">
             <template x-if="lokasiStatus === 'mencari'">
-                <p class="text-on-surface-variant flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span> Mengambil lokasi GPS Anda...</p>
+                <p class="text-on-surface-variant flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px] animate-spin">progress_activity</span>
+                    <span x-text="accuracy !== '' ? 'Memperbaiki akurasi GPS... (saat ini ±' + akurasiTeks + ' m)' : 'Mengambil lokasi GPS Anda...'"></span></p>
             </template>
             <template x-if="lokasiStatus === 'siap'">
-                <p class="text-success flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px]">location_on</span> Lokasi GPS siap.</p>
+                <p class="text-success flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px]">location_on</span>
+                    <span x-text="'Lokasi GPS siap (akurasi ±' + akurasiTeks + ' m)' + (jarakKeTitik !== null ? ' · sekitar ' + jarakKeTitik + ' m dari titik presensi' : '')"></span></p>
             </template>
-            <template x-if="lokasiStatus === 'gagal'">
-                <p class="text-error flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-[16px]">location_off</span>
-                    <span x-text="lokasiPesan"></span>
-                    <button type="button" @click="ambilLokasi()" class="underline font-semibold shrink-0">Coba lagi</button>
-                </p>
+            <template x-if="lokasiStatus === 'siap' && jelasDiLuarRadius">
+                <p class="text-error flex items-start gap-1.5"><span class="material-symbols-outlined text-[16px]">warning</span>
+                    <span x-text="'Posisi Anda tampaknya di luar radius presensi (batas ' + Math.round(titik.radius) + ' m). Mendekatlah ke lokasi kerja lalu tekan Perbarui Lokasi.'"></span></p>
             </template>
+            <template x-if="lokasiStatus === 'kurang' || lokasiStatus === 'gagal'">
+                <p class="text-error flex items-start gap-1.5"><span class="material-symbols-outlined text-[16px]">location_off</span>
+                    <span x-text="lokasiPesan"></span></p>
+            </template>
+            <button type="button" x-show="lokasiStatus !== 'mencari'" x-cloak @click="perbaruiLokasi()" class="underline font-semibold text-secondary flex items-center gap-1">
+                <span class="material-symbols-outlined text-[16px]">my_location</span> Perbarui Lokasi
+            </button>
         </div>
     @endif
+
+    {{-- Menampilkan pesan penolakan dari server (atau kegagalan kirim) secara tetap di formulir, lengkap dengan alasan dan langkah yang bisa dilakukan. --}}
+    <div x-show="kesalahan" x-cloak role="alert" class="mb-4 p-3 rounded-lg border border-error/40 bg-error/5 text-error text-caption" x-text="kesalahan"></div>
 
     {{-- Menampilkan tombol aksi untuk mengirim presensi, dinonaktifkan sampai syarat (foto/lokasi) terpenuhi. --}}
     <button type="submit" :disabled="!bisaSubmit || mengirim"
@@ -100,6 +111,6 @@
             <span class="material-symbols-outlined">{{ $ikon }}</span>
         </template>
         <span class="material-symbols-outlined animate-spin" x-show="mengirim" x-cloak>progress_activity</span>
-        <span x-text="mengirim ? 'Memproses...' : '{{ $label }}'"></span>
+        <span x-text="mengirim ? 'Memproses...' : (memprosesFoto ? 'Memproses foto...' : '{{ $label }}')"></span>
     </button>
 </form>

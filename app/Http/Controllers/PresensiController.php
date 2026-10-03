@@ -12,9 +12,11 @@ use App\Services\PresensiService;
 use App\Support\ImageHash;
 use App\Support\LiburMendadak;
 use App\Support\Toast;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
@@ -56,7 +58,7 @@ class PresensiController extends Controller
             'shiftEfektif' => $this->presensiService->shiftEfektifUntuk($karyawan, $presensi),
             'pengaturan' => Pengaturan::aktif(),
             // Menentukan apakah tombol "Pilih dari Galeri" ditampilkan di form presensi - lihat
-            // Karyawan::bolehGaleri() dan KaryawanController::izinGaleri(). Pengecekan SERVER (bukan
+            // Karyawan::bolehGaleri() dan PengaturanController::izinGaleri(). Pengecekan SERVER (bukan
             // hanya sembunyikan tombol ini) tetap dilakukan ulang di PresensiController::validasiLokasiFoto().
             'bolehGaleri' => $karyawan->bolehGaleri(),
             // Menghitung status tampilan efektif (bukan kolom status mentah) untuk badge "Status Hari Ini", agar konsisten dengan Riwayat Presensi dan Rekap Bulanan.
@@ -78,47 +80,37 @@ class PresensiController extends Controller
     }
 
     // Menangani proses presensi masuk karyawan, meliputi validasi status hari ini, jendela waktu presensi, lokasi/foto, dan penyimpanan data.
-    public function masuk(Request $request): RedirectResponse
+    public function masuk(Request $request): JsonResponse|RedirectResponse
     {
         $karyawan = $this->currentKaryawan();
         $presensi = $this->presensiService->presensiHariIni($karyawan);
 
         // Menangani kondisi ketika karyawan sudah melakukan presensi masuk hari ini.
         if ($this->presensiService->sudahMasuk($presensi)) {
-            Toast::error('Anda sudah melakukan presensi masuk hari ini.');
-
-            return back();
+            return $this->balas($request, false, 'Anda sudah melakukan presensi masuk hari ini.');
         }
 
         // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti).
         if ($this->presensiService->statusSudahDitentukan($presensi, $karyawan)) {
-            Toast::error("Anda tidak dapat presensi masuk karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika ini tidak sesuai.");
-
-            return back();
+            return $this->balas($request, false, "Anda tidak dapat presensi masuk karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika ini tidak sesuai.");
         }
 
         // Menangani kondisi ketika hari ini adalah hari libur atau karyawan sedang dalam masa Izin/Sakit/Cuti yang disetujui.
         if ($this->presensiService->sedangLiburAtauIzinDisetujui($karyawan)) {
-            Toast::error($this->presensiService->pesanLiburAtauIzin($karyawan));
-
-            return back();
+            return $this->balas($request, false, $this->presensiService->pesanLiburAtauIzin($karyawan));
         }
 
         // Menangani kondisi ketika belum waktunya atau sudah lewat waktunya untuk presensi masuk.
         if (! $this->presensiService->bisaPresensiMasuk($karyawan, $presensi)) {
-            Toast::error($this->presensiService->shiftSudahLewat($karyawan)
+            return $this->balas($request, false, $this->presensiService->shiftSudahLewat($karyawan)
                 ? 'Jam shift Anda hari ini sudah lewat, tidak bisa presensi masuk lagi. Hubungi admin jika Anda sebenarnya masuk kerja.'
                 : 'Belum waktunya untuk presensi masuk.');
-
-            return back();
         }
 
         // Memastikan lokasi (jika radius diaktifkan) dan foto (jika foto selfie diaktifkan) memenuhi syarat sebelum presensi disimpan.
-        ['lat' => $lat, 'lon' => $lon, 'error' => $error] = $this->validasiLokasiFoto($request, $karyawan);
+        ['lat' => $lat, 'lon' => $lon, 'error' => $error, 'kode' => $kodeError] = $this->validasiLokasiFoto($request, $karyawan);
         if ($error) {
-            Toast::error($error);
-
-            return back();
+            return $this->balas($request, false, $error, $kodeError);
         }
 
         // Menyimpan foto presensi masuk ke storage privat (disk 'presensi_private', BUKAN 'public') apabila
@@ -126,10 +118,11 @@ class PresensiController extends Controller
         // diakses lewat FileController yang memeriksa otorisasi (lihat config/filesystems.php).
         $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/masuk', 'presensi_private') : null;
 
-        // Menandai apakah foto berasal dari kamera langsung atau dipilih dari galeri, dikirim dari
-        // presensi.js. Default 'galeri' (bukan 'kamera') jika nilai kosong/tidak dikenali — fail-safe
+        // Menandai apakah foto berasal dari kamera langsung atau dipilih dari galeri - lihat
+        // tentukanSumberFoto(): klaim dari presensi.js dicocokkan dulu dengan petunjuk di file fotonya
+        // (EXIF), dan default-nya 'galeri' (bukan 'kamera') bila nilai kosong/tidak dikenali - fail-safe
         // ke label yang lebih mencurigakan supaya admin tidak salah percaya foto adalah hasil kamera live.
-        $sumberFoto = $request->hasFile('foto') ? ($request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri') : null;
+        $sumberFoto = $this->tentukanSumberFoto($request);
 
         // Menghitung pHash untuk SETIAP foto yang diunggah, TERLEPAS dari klaim sumber_foto yang dikirim klien
         // (kamera atau galeri) - lihat App\Support\ImageHash. SEBELUMNYA pHash hanya dihitung ketika sumber_foto
@@ -146,66 +139,52 @@ class PresensiController extends Controller
         try {
             $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip);
         } catch (\Illuminate\Database\QueryException $e) {
-            Toast::error('Presensi masuk gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
-
-            return back();
+            return $this->balas($request, false, 'Presensi masuk gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
         }
 
         // Menampilkan pesan sukses, disertai informasi menit keterlambatan apabila statusnya Terlambat.
-        Toast::success($presensi->status === 'Terlambat'
+        return $this->balas($request, true, $presensi->status === 'Terlambat'
             ? "Presensi masuk tercatat. Anda terlambat {$presensi->menit_terlambat} menit."
             : 'Presensi masuk berhasil dicatat.');
-
-        return back();
     }
 
     // Menangani proses presensi pulang karyawan, meliputi validasi status hari ini, jendela waktu presensi, lokasi/foto, dan penyimpanan data.
-    public function pulang(Request $request): RedirectResponse
+    public function pulang(Request $request): JsonResponse|RedirectResponse
     {
         $karyawan = $this->currentKaryawan();
         $presensi = $this->presensiService->presensiHariIni($karyawan);
 
         // Menangani kondisi ketika karyawan sudah melakukan presensi pulang hari ini.
         if ($this->presensiService->sudahPulang($presensi)) {
-            Toast::error('Anda sudah melakukan presensi pulang hari ini.');
-
-            return back();
+            return $this->balas($request, false, 'Anda sudah melakukan presensi pulang hari ini.');
         }
 
         // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti).
         if ($this->presensiService->statusSudahDitentukan($presensi, $karyawan)) {
-            Toast::error("Anda tidak dapat presensi pulang karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika ini tidak sesuai.");
-
-            return back();
+            return $this->balas($request, false, "Anda tidak dapat presensi pulang karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika ini tidak sesuai.");
         }
 
         // Menangani kondisi ketika hari ini adalah hari libur atau karyawan sedang dalam masa Izin/Sakit/Cuti yang disetujui.
         if ($this->presensiService->sedangLiburAtauIzinDisetujui($karyawan)) {
-            Toast::error($this->presensiService->pesanLiburAtauIzin($karyawan));
-
-            return back();
+            return $this->balas($request, false, $this->presensiService->pesanLiburAtauIzin($karyawan));
         }
 
         // Menangani kondisi ketika belum waktunya untuk presensi pulang.
         if (! $this->presensiService->bisaPresensiPulang($karyawan, $presensi)) {
-            Toast::error('Belum waktunya untuk presensi pulang.');
-
-            return back();
+            return $this->balas($request, false, 'Belum waktunya untuk presensi pulang.');
         }
 
         // Memastikan lokasi (jika radius diaktifkan) dan foto (jika foto selfie diaktifkan) memenuhi syarat sebelum presensi disimpan.
-        ['lat' => $lat, 'lon' => $lon, 'error' => $error] = $this->validasiLokasiFoto($request, $karyawan);
+        ['lat' => $lat, 'lon' => $lon, 'error' => $error, 'kode' => $kodeError] = $this->validasiLokasiFoto($request, $karyawan);
         if ($error) {
-            Toast::error($error);
-
-            return back();
+            return $this->balas($request, false, $error, $kodeError);
         }
 
         // Menyimpan foto presensi pulang ke storage privat (disk 'presensi_private', BUKAN 'public') apabila diunggah.
         $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/pulang', 'presensi_private') : null;
 
         // Menandai sumber foto (kamera/galeri) — lihat penjelasan lengkap pada masuk().
-        $sumberFoto = $request->hasFile('foto') ? ($request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri') : null;
+        $sumberFoto = $this->tentukanSumberFoto($request);
 
         // Menghitung pHash untuk SETIAP foto yang diunggah, terlepas dari klaim sumber_foto — lihat penjelasan lengkap pada masuk().
         ['hash' => $hashFoto, 'mirip' => $fotoMirip] = $fotoPath
@@ -216,20 +195,16 @@ class PresensiController extends Controller
         try {
             $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip);
         } catch (\Illuminate\Database\QueryException $e) {
-            Toast::error('Presensi pulang gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
-
-            return back();
+            return $this->balas($request, false, 'Presensi pulang gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
         }
 
         // Menampilkan pesan sukses, disertai peringatan khusus apabila karyawan presensi pulang tanpa pernah presensi masuk sebelumnya.
-        Toast::success($presensiTerbaru->jam_masuk === null
+        return $this->balas($request, true, $presensiTerbaru->jam_masuk === null
             ? 'Presensi pulang dicatat. Namun perlu diketahui, Anda belum tercatat presensi masuk hari ini - hubungi admin jika ini tidak sesuai.'
             : 'Presensi pulang berhasil dicatat.');
-
-        return back();
     }
 
-    // Memvalidasi kelengkapan foto selfie dan lokasi GPS sesuai Pengaturan Presensi yang aktif, dipakai bersama oleh proses presensi masuk dan pulang; mengembalikan koordinat yang akan disimpan beserta pesan error jika ada.
+    // Memvalidasi kelengkapan foto selfie dan lokasi GPS sesuai Pengaturan Presensi yang aktif, dipakai bersama oleh proses presensi masuk dan pulang; mengembalikan koordinat yang akan disimpan, pesan error (jika ada), dan 'kode' alasan penolakan (galeri/akurasi/lokasi_batas/lokasi_luar) yang dipakai presensi.js untuk menentukan langkah lanjutan bagi pengguna.
     private function validasiLokasiFoto(Request $request, Karyawan $karyawan): array
     {
         $pengaturan = Pengaturan::aktif();
@@ -239,18 +214,27 @@ class PresensiController extends Controller
         // 10 secara default juga meloloskan file SVG, yang bisa memuat <script> dan berpotensi Stored XSS
         // saat ditampilkan inline di halaman Detail Presensi lewat FileController::fotoPresensi(). Pola ini
         // konsisten dengan validasi 'bukti' pada IzinController::store() yang sudah lebih dulu benar.
+        // Pesan error ditulis dalam bahasa pengguna (apa masalahnya + apa yang harus dilakukan), bukan
+        // pesan generik "foto tidak boleh lebih besar dari 5120 kilobyte".
         if ($pengaturan->gunakan_foto_selfie) {
-            $request->validate(['foto' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']]);
+            $request->validate(
+                ['foto' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120']],
+                $this->pesanValidasiFoto()
+            );
 
             // Menolak foto dari galeri kecuali karyawan ini SEDANG diizinkan admin (mis. kamera HP rusak -
-            // lihat Karyawan::bolehGaleri() dan KaryawanController::izinGaleri()). Tombol "Pilih dari
+            // lihat Karyawan::bolehGaleri() dan PengaturanController::izinGaleri()). Tombol "Pilih dari
             // Galeri" di form sudah disembunyikan dari sisi tampilan untuk karyawan tanpa izin, TAPI
             // pengecekan ini WAJIB tetap ada di server - menyembunyikan tombol saja tidak mencegah
             // permintaan dikirim langsung tanpa lewat tampilan (lihat prinsip "jangan hanya percaya
-            // klien" yang dipakai di seluruh laporan audit ini).
-            $sumberFotoDiklaim = $request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri';
-            if ($sumberFotoDiklaim === 'galeri' && ! $karyawan->bolehGaleri()) {
-                return ['lat' => null, 'lon' => null, 'error' => 'Anda belum diizinkan menggunakan foto dari Galeri. Gunakan tombol "Buka Kamera", atau hubungi admin jika kamera HP Anda bermasalah.'];
+            // klien" yang dipakai di seluruh laporan audit ini). Sumber foto ditentukan lewat
+            // tentukanSumberFoto(), bukan langsung dari klaim klien.
+            if ($this->tentukanSumberFoto($request) === 'galeri' && ! $karyawan->bolehGaleri()) {
+                return $this->tolakPresensi(
+                    $karyawan,
+                    'galeri',
+                    'Foto dari galeri belum diizinkan untuk akun Anda. Ambil foto lewat tombol "Buka Kamera". Jika kamera HP bermasalah, minta admin memberi izin galeri, lalu muat ulang halaman ini.'
+                );
             }
         } elseif ($request->hasFile('foto')) {
             // Memvalidasi file 'foto' walau fitur foto selfie SEDANG NONAKTIF, apabila request tetap
@@ -258,7 +242,10 @@ class PresensiController extends Controller
             // lewat DevTools/curl) tersimpan apa adanya tanpa pengecekan jenis maupun ukuran sama sekali,
             // karena masuk()/pulang() menyimpan file berdasarkan hasFile('foto') tanpa syarat (perbaikan
             // bug, konsisten dengan temuan pengujian mengenai unggahan tidak tervalidasi).
-            $request->validate(['foto' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120']]);
+            $request->validate(
+                ['foto' => ['image', 'mimes:jpg,jpeg,png,webp', 'max:5120']],
+                $this->pesanValidasiFoto()
+            );
         }
 
         $lat = null;
@@ -274,9 +261,9 @@ class PresensiController extends Controller
                 // IP-based fallback, bukan GPS asli) tidak ikut divalidasi seolah presisi.
                 'accuracy' => ['required', 'numeric', 'min:0'],
             ], [
-                'latitude.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu coba lagi.',
-                'longitude.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu coba lagi.',
-                'accuracy.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu coba lagi.',
+                'latitude.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu tekan "Perbarui Lokasi".',
+                'longitude.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu tekan "Perbarui Lokasi".',
+                'accuracy.required' => 'Lokasi GPS tidak terbaca. Aktifkan izin lokasi lalu tekan "Perbarui Lokasi".',
             ]);
 
             $lat = (float) $request->latitude;
@@ -290,18 +277,134 @@ class PresensiController extends Controller
             // menyaring kasus akurasi buruk yang genuinely tidak disengaja.
             $batasAkurasiMeter = 150;
             if ($accuracy > $batasAkurasiMeter) {
-                return ['lat' => $lat, 'lon' => $lon, 'error' => 'Akurasi lokasi GPS terlalu rendah (±'.round($accuracy).' meter). Coba pindah ke area terbuka atau tunggu beberapa saat, lalu coba lagi.'];
+                return $this->tolakPresensi(
+                    $karyawan,
+                    'akurasi',
+                    'Akurasi GPS terlalu rendah (±'.round($accuracy).' m, batas '.$batasAkurasiMeter.' m). Pindah ke area terbuka atau dekat jendela, tunggu beberapa detik, lalu tekan "Perbarui Lokasi".',
+                    ['akurasi' => round($accuracy)]
+                );
             }
 
-            // Menangani kondisi ketika koordinat yang dikirim berada di luar radius presensi yang ditetapkan.
-            if (! $pengaturan->dalamRadius($lat, $lon)) {
-                $jarak = round($pengaturan->jarakDariLokasi($lat, $lon));
+            // Memeriksa jarak ke titik presensi dengan MEMPERHITUNGKAN akurasi GPS, bukan hanya titik tengah
+            // pembacaan. Pembacaan GPS sebenarnya adalah lingkaran ketidakpastian berjari-jari 'accuracy'
+            // meter di sekitar titik yang dilaporkan. Tiga kemungkinan:
+            //  - jarak <= radius                    -> diterima.
+            //  - jarak > radius, tetapi (jarak - akurasi) <= radius -> BATAS: bisa jadi karyawan sebenarnya
+            //    di dalam radius dan hanya pembacaan GPS-nya yang melenceng. Ditolak dengan pesan "tunggu
+            //    akurasi membaik lalu coba lagi" (bukan "Anda di luar radius") agar tidak menyalahkan
+            //    karyawan yang jujur.
+            //  - (jarak - akurasi) > radius         -> jelas di luar radius, bahkan dengan kemungkinan
+            //    terbaik dari ketidakpastian GPS.
+            $jarak = $pengaturan->jarakDariLokasi($lat, $lon);
+            $radius = $pengaturan->radiusMeter();
 
-                return ['lat' => $lat, 'lon' => $lon, 'error' => "Anda berada di luar radius presensi (jarak sekitar {$jarak} meter dari lokasi yang ditetapkan)."];
+            // jarak bernilai null apabila titik lokasi acuan belum diatur admin - dalam kondisi itu tidak ada pembatasan (sama seperti perilaku Pengaturan::dalamRadius()).
+            if ($jarak !== null && $jarak > $radius) {
+                // Dibulatkan ke ATAS agar pesan tidak pernah menampilkan "500 m dari batas 500 m" untuk jarak 500,4 m yang sebenarnya ditolak.
+                $jarakTampil = (int) ceil($jarak);
+                $radiusTampil = (int) round($radius);
+                $konteks = ['jarak' => $jarakTampil, 'radius' => $radiusTampil, 'akurasi' => round($accuracy)];
+
+                if ($jarak - $accuracy <= $radius) {
+                    return $this->tolakPresensi(
+                        $karyawan,
+                        'lokasi_batas',
+                        "Posisi Anda sekitar {$jarakTampil} m dari titik presensi (batas {$radiusTampil} m), tetapi akurasi GPS ±".round($accuracy).' m belum cukup untuk memastikan Anda di dalam radius. Tunggu beberapa detik sampai akurasi membaik, lalu tekan "Perbarui Lokasi" dan coba lagi.',
+                        $konteks
+                    );
+                }
+
+                return $this->tolakPresensi(
+                    $karyawan,
+                    'lokasi_luar',
+                    "Anda berada di luar radius presensi: sekitar {$jarakTampil} m dari titik presensi (batas {$radiusTampil} m). Mendekatlah ke lokasi kerja, lalu tekan \"Perbarui Lokasi\".",
+                    $konteks
+                );
             }
         }
 
-        return ['lat' => $lat, 'lon' => $lon, 'error' => null];
+        return ['lat' => $lat, 'lon' => $lon, 'error' => null, 'kode' => null];
+    }
+
+    // Menyusun hasil penolakan validasi presensi sekaligus mencatatnya ke log (id karyawan, kode alasan, jarak/akurasi - TANPA koordinat), supaya keluhan "presensi ditolak" dari karyawan bisa ditelusuri alasannya oleh admin/pengembang. Sebelumnya penolakan tidak meninggalkan jejak sama sekali.
+    private function tolakPresensi(Karyawan $karyawan, string $kode, string $pesan, array $konteks = []): array
+    {
+        Log::info('Presensi ditolak', ['id_karyawan' => $karyawan->id_karyawan, 'kode' => $kode] + $konteks);
+
+        return ['lat' => null, 'lon' => null, 'error' => $pesan, 'kode' => $kode];
+    }
+
+    // Menyediakan pesan validasi foto presensi dalam bahasa pengguna: menyebut masalahnya dan langkah yang bisa dilakukan.
+    private function pesanValidasiFoto(): array
+    {
+        return [
+            'foto.required' => 'Foto selfie wajib diambil sebelum presensi.',
+            'foto.uploaded' => 'Foto gagal diunggah (kemungkinan ukurannya melebihi batas server). Pilih foto yang lebih kecil atau ambil ulang lewat kamera.',
+            'foto.image' => 'File yang dipilih bukan gambar. Pilih foto berformat JPG, PNG, atau WEBP.',
+            'foto.mimes' => 'Format foto tidak didukung. Gunakan JPG, PNG, atau WEBP (foto HEIC dari iPhone sebaiknya diambil ulang lewat tombol "Buka Kamera").',
+            'foto.max' => 'Ukuran foto terlalu besar (maksimal 5 MB). Pilih foto lain atau ambil ulang lewat kamera.',
+        ];
+    }
+
+    // Menentukan sumber foto yang akan DICATAT dan DIPERIKSA izinnya: 'kamera', 'galeri', atau null bila tidak ada foto. Klaim sumber_foto dari klien tidak dipercaya mentah-mentah: foto yang benar-benar diambil lewat kamera di halaman ini dihasilkan dari canvas sehingga TIDAK punya metadata EXIF, sedangkan foto dari galeri HP umumnya punya (Make/Model/tanggal). Jadi klaim 'kamera' yang filenya ternyata beratribut EXIF diperlakukan sebagai 'galeri'. Ini PETUNJUK, bukan bukti (EXIF bisa dihapus penyerang) dan hanya aktif jika ekstensi PHP 'exif' tersedia; di luar itu perilaku sama seperti sebelumnya (default 'galeri' bila klaim kosong/tidak dikenali).
+    private function tentukanSumberFoto(Request $request): ?string
+    {
+        if (! $request->hasFile('foto')) {
+            return null;
+        }
+
+        $klaim = $request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri';
+
+        if ($klaim === 'kamera' && $this->fotoMemilikiExif($request->file('foto')->getRealPath() ?: null)) {
+            return 'galeri';
+        }
+
+        return $klaim;
+    }
+
+    // Memeriksa apakah file foto memuat metadata EXIF kamera (Make/Model/DateTimeOriginal/DateTime); mengembalikan false bila ekstensi exif tidak tersedia, file bukan JPEG/TIFF, atau tidak terbaca.
+    private function fotoMemilikiExif(?string $path): bool
+    {
+        if (! $path || ! function_exists('exif_read_data')) {
+            return false;
+        }
+
+        try {
+            $exif = @exif_read_data($path, 'IFD0', false);
+        } catch (\Throwable $e) {
+            return false;
+        }
+
+        if (! is_array($exif)) {
+            return false;
+        }
+
+        foreach (['Make', 'Model', 'DateTimeOriginal', 'DateTime'] as $kunci) {
+            if (! empty($exif[$kunci])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // Membentuk respons presensi sesuai jenis permintaan: JSON untuk pengiriman via fetch() dari presensi.js (supaya halaman TIDAK dimuat ulang saat ditolak dan foto/lokasi yang sudah siap tidak hilang), atau redirect + toast seperti semula untuk pengiriman form biasa (fallback tanpa JavaScript).
+    private function balas(Request $request, bool $berhasil, string $pesan, ?string $kode = null): JsonResponse|RedirectResponse
+    {
+        if ($request->expectsJson()) {
+            // Pada keberhasilan, pesan tetap di-flash ke sesi karena presensi.js memuat ulang halaman setelahnya untuk menampilkan status presensi terbaru, dan toast akan tampil di halaman hasil muat ulang itu.
+            if ($berhasil) {
+                Toast::success($pesan);
+
+                return response()->json(['ok' => true, 'message' => $pesan]);
+            }
+
+            return response()->json(['ok' => false, 'message' => $pesan, 'kode' => $kode], 422);
+        }
+
+        $berhasil ? Toast::success($pesan) : Toast::error($pesan);
+
+        return back();
     }
 
     // Menghitung pHash foto yang baru diunggah (khusus foto dari galeri - lihat pemanggil di masuk()/

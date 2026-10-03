@@ -142,21 +142,68 @@ document.addEventListener('alpine:init', () => {
         },
     }));
 
-    // Digunakan untuk mengelola form Presensi Masuk/Pulang karyawan: mengambil koordinat GPS (bila radius lokasi aktif) dan mengambil foto selfie langsung dari kamera (bila fitur foto selfie aktif) sebelum form dikirim.
-    Alpine.data('presensiForm', (radiusAktif = false, fotoAktif = false, galeriAktif = true) => ({
+    // Ambang pembacaan GPS di sisi browser. AKURASI_MAKS_M HARUS sama dengan $batasAkurasiMeter di
+    // PresensiController::validasiLokasiFoto() (server yang menjadi penentu; angka ini hanya untuk
+    // memberi tahu pengguna lebih awal). AKURASI_BAIK_M: pencarian lokasi berhenti lebih cepat bila sudah
+    // setajam ini. WAKTU_CARI_MS: lama maksimal menunggu akurasi membaik. UMUR_MAKS_MS: pembacaan yang
+    // lebih tua dari ini diambil ulang tepat sebelum presensi dikirim.
+    const AKURASI_BAIK_M = 50;
+    const AKURASI_MAKS_M = 150;
+    const WAKTU_CARI_MS = 15000;
+    const UMUR_MAKS_MS = 45000;
+
+    // Menghitung jarak lurus (meter) antara dua koordinat dengan formula Haversine. HANYA dipakai untuk menampilkan informasi jarak ke karyawan; keputusan diterima/ditolak tetap sepenuhnya di server (Pengaturan::jarakDariLokasi()), karena nilai dari browser bisa dimanipulasi.
+    const hitungJarakMeter = (lat1, lon1, lat2, lon2) => {
+        const rad = (derajat) => (derajat * Math.PI) / 180;
+        const dLat = rad(lat2 - lat1);
+        const dLon = rad(lon2 - lon1);
+        const a = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLon / 2) ** 2;
+        return 6371000 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+    };
+
+    // Memuat file gambar menjadi objek yang bisa digambar ke canvas; memakai createImageBitmap (orientasi EXIF otomatis diterapkan) dan cadangan elemen Image untuk browser lama. Melempar error bila format tidak bisa dibaca browser (mis. HEIC di Chrome/Firefox).
+    const muatGambar = async (file) => {
+        if (window.createImageBitmap) {
+            try {
+                return await createImageBitmap(file, { imageOrientation: 'from-image' });
+            } catch (e) {
+                // Jatuh ke cadangan elemen Image di bawah.
+            }
+        }
+        const url = URL.createObjectURL(file);
+        try {
+            return await new Promise((resolve, reject) => {
+                const img = new Image();
+                img.onload = () => resolve(img);
+                img.onerror = () => reject(new Error('Gambar tidak bisa dibaca'));
+                img.src = url;
+            });
+        } finally {
+            URL.revokeObjectURL(url);
+        }
+    };
+
+    // Digunakan untuk mengelola form Presensi Masuk/Pulang karyawan: mengambil koordinat GPS terbaik (bila radius lokasi aktif), mengambil foto selfie dari kamera langsung atau galeri (bila fitur foto selfie aktif), lalu mengirim presensi lewat fetch() tanpa memuat ulang halaman sehingga foto dan lokasi yang sudah siap tidak hilang ketika presensi ditolak.
+    // Parameter titik: {lat, lon, radius(meter)} titik presensi - hanya untuk menampilkan jarak ke karyawan.
+    Alpine.data('presensiForm', (radiusAktif = false, fotoAktif = false, galeriAktif = true, titik = {}) => ({
         radiusAktif,
         fotoAktif,
         // Menentukan apakah tombol "Pilih dari Galeri" ditampilkan - dikirim dari server berdasarkan
         // Karyawan::bolehGaleri(). Server TETAP memvalidasi ulang ini (lihat PresensiController), jadi
         // menyembunyikan tombol di sini murni untuk pengalaman pengguna, bukan satu-satunya pertahanan.
         galeriAktif,
+        titik,
         latitude: '',
         longitude: '',
         // Akurasi lokasi (meter) yang dilaporkan browser (pos.coords.accuracy), dikirim ke server sebagai
         // sinyal tambahan validasi radius - lihat PresensiController::validasiLokasiFoto().
         accuracy: '',
-        lokasiStatus: radiusAktif ? 'mencari' : 'nonaktif', // mencari | siap | gagal | nonaktif
+        // Waktu (Date.now()) pembacaan GPS yang sedang dipakai, untuk memastikan yang dikirim tidak basi.
+        lokasiWaktu: 0,
+        lokasiStatus: radiusAktif ? 'mencari' : 'nonaktif', // mencari | siap | kurang | gagal | nonaktif
         lokasiPesan: '',
+        // Pesan penolakan dari server / kegagalan kirim, ditampilkan tetap di formulir (bukan hanya toast yang cepat hilang).
+        kesalahan: '',
         fotoPreview: null,
         // Menandai asal foto ('kamera' dari getUserMedia() live, atau 'galeri' dari input file) - dikirim
         // ke server untuk dicatat sebagai jejak audit, lihat kolom sumber_foto_masuk/pulang.
@@ -164,16 +211,58 @@ document.addEventListener('alpine:init', () => {
         kameraAktif: false,
         kameraError: '',
         stream: null,
+        // Menandai foto dari galeri sedang dikecilkan/dikonversi, agar tombol submit tidak aktif lebih dulu.
+        memprosesFoto: false,
         // Menentukan status pengiriman form, dipakai untuk menonaktifkan tombol submit dan menampilkan status "Memproses..." agar karyawan tidak menekan tombol berulang kali saat unggah foto berjalan lambat.
         mengirim: false,
-        // Digunakan untuk menyiapkan pengambilan lokasi GPS saat komponen dimuat, serta menghentikan kamera bila pengguna meninggalkan halaman saat proses pengambilan foto berlangsung.
+        _watchId: null,
+        _timer: null,
+        _terbaik: null,
+        _pesanGalat: '',
+
+        // Digunakan untuk menyiapkan pengambilan lokasi GPS saat komponen dimuat, serta menghentikan kamera dan pencarian lokasi bila pengguna meninggalkan halaman. Saat tab kembali dibuka setelah lama ditinggal, lokasi dicari ulang agar tidak memakai pembacaan lama.
         init() {
-            if (this.radiusAktif) this.ambilLokasi();
-            // Menangani kondisi ketika pengguna meninggalkan halaman, kamera yang masih aktif dihentikan.
-            window.addEventListener('beforeunload', () => this.tutupKamera());
+            if (this.radiusAktif) this.mulaiLokasi();
+            window.addEventListener('beforeunload', () => {
+                this.tutupKamera();
+                this.hentikanLokasi();
+            });
+            document.addEventListener('visibilitychange', () => {
+                if (document.visibilityState !== 'visible' || !this.radiusAktif || this.mengirim) return;
+                if (!this._terbaik || Date.now() - this._terbaik.waktu > UMUR_MAKS_MS) this.mulaiLokasi();
+            });
         },
-        // Mengambil koordinat lokasi GPS perangkat pengguna melalui geolocation browser, dan memperbarui status keberhasilan/kegagalannya.
-        ambilLokasi() {
+
+        // ---------- Lokasi ----------
+
+        // Mengambil akurasi pembacaan untuk teks tampilan (dibulatkan ke meter).
+        get akurasiTeks() {
+            return this.accuracy === '' ? '' : Math.round(this.accuracy);
+        },
+
+        // Menghitung jarak (meter) pembacaan saat ini ke titik presensi untuk informasi; null bila titik presensi belum diatur atau lokasi belum terbaca.
+        get jarakKeTitik() {
+            if (!this.titik || this.titik.lat == null || this.titik.lon == null || this.latitude === '') return null;
+            return Math.round(hitungJarakMeter(this.latitude, this.longitude, this.titik.lat, this.titik.lon));
+        },
+
+        // Menentukan apakah posisi JELAS di luar radius bahkan dengan memperhitungkan ketidakpastian GPS (aturan yang sama dengan server).
+        get jelasDiLuarRadius() {
+            const jarak = this.jarakKeTitik;
+            return jarak !== null && jarak - Number(this.accuracy) > Number(this.titik.radius);
+        },
+
+        // Memulai pencarian lokasi: membaca GPS terus-menerus sampai maksimal WAKTU_CARI_MS dan menyimpan pembacaan dengan akurasi TERBAIK. Satu pembacaan pertama sering kasar (berbasis WiFi/menara seluler) dan itulah yang sebelumnya membuat jarak kadang ditolak lalu diterima setelah halaman di-refresh.
+        mulaiLokasi() {
+            this.hentikanLokasi();
+
+            // Geolocation hanya tersedia di konteks aman (HTTPS atau localhost).
+            if (!window.isSecureContext) {
+                this.lokasiStatus = 'gagal';
+                this.lokasiPesan = 'Lokasi hanya bisa dibaca lewat koneksi aman (HTTPS). Hubungi admin untuk membuka aplikasi lewat alamat HTTPS.';
+                return;
+            }
+
             // Memastikan perangkat/browser mendukung fitur geolocation sebelum lokasi diambil.
             if (!navigator.geolocation) {
                 this.lokasiStatus = 'gagal';
@@ -182,34 +271,217 @@ document.addEventListener('alpine:init', () => {
             }
 
             this.lokasiStatus = 'mencari';
-            navigator.geolocation.getCurrentPosition(
-                (pos) => {
-                    this.latitude = pos.coords.latitude;
-                    this.longitude = pos.coords.longitude;
-                    this.accuracy = pos.coords.accuracy;
-                    this.lokasiStatus = 'siap';
-                },
-                () => {
-                    this.lokasiStatus = 'gagal';
-                    this.lokasiPesan = 'Gagal mengambil lokasi. Aktifkan izin lokasi di browser, lalu coba lagi.';
-                },
-                { enableHighAccuracy: true, timeout: 10000 }
+            this.lokasiPesan = '';
+            this._terbaik = null;
+            this._pesanGalat = '';
+            this.latitude = '';
+            this.longitude = '';
+            this.accuracy = '';
+
+            this._watchId = navigator.geolocation.watchPosition(
+                (pos) => this.terimaPosisi(pos),
+                (err) => this.galatLokasi(err),
+                { enableHighAccuracy: true, maximumAge: 0, timeout: WAKTU_CARI_MS }
             );
+            this._timer = setTimeout(() => this.selesaiMencari(), WAKTU_CARI_MS);
         },
-        // Menentukan apakah form sudah boleh dikirim, yaitu ketika lokasi (jika diwajibkan) sudah siap dan foto (jika diwajibkan) sudah tersedia.
+
+        // Menangani satu pembacaan GPS: disimpan bila lebih akurat dari yang sudah ada, dan pencarian dihentikan lebih awal bila akurasinya sudah baik.
+        terimaPosisi(pos) {
+            const baru = {
+                lat: pos.coords.latitude,
+                lon: pos.coords.longitude,
+                akurasi: pos.coords.accuracy,
+                waktu: Date.now(),
+            };
+            if (!this._terbaik || baru.akurasi <= this._terbaik.akurasi) this.pakaiPosisi(baru);
+            if (this._terbaik.akurasi <= AKURASI_BAIK_M) this.selesaiMencari();
+        },
+
+        // Menyimpan pembacaan terbaik ke field yang akan dikirim bersama form.
+        pakaiPosisi(posisi) {
+            this._terbaik = posisi;
+            this.latitude = posisi.lat;
+            this.longitude = posisi.lon;
+            this.accuracy = posisi.akurasi;
+            this.lokasiWaktu = posisi.waktu;
+        },
+
+        // Menangani kegagalan membaca GPS. Kegagalan sementara (timeout) diabaikan selama masih ada pembacaan lain; hanya izin yang ditolak langsung menghentikan pencarian.
+        galatLokasi(err) {
+            if (err && err.code === 1) {
+                this._pesanGalat = 'Izin lokasi ditolak. Aktifkan izin lokasi untuk situs ini di pengaturan browser, lalu tekan "Perbarui Lokasi".';
+                this.selesaiMencari();
+                return;
+            }
+            this._pesanGalat = err && err.code === 3
+                ? 'Lokasi belum terbaca (terlalu lama). Pastikan GPS/Lokasi aktif dan Anda tidak di ruangan tertutup, lalu tekan "Perbarui Lokasi".'
+                : 'Lokasi tidak tersedia. Pastikan GPS/Lokasi perangkat aktif, lalu tekan "Perbarui Lokasi".';
+        },
+
+        // Mengakhiri pencarian lokasi dan menetapkan statusnya berdasarkan pembacaan terbaik yang didapat.
+        selesaiMencari() {
+            this.hentikanLokasi();
+            const t = this._terbaik;
+
+            if (!t) {
+                this.lokasiStatus = 'gagal';
+                this.lokasiPesan = this._pesanGalat || 'Lokasi belum terbaca. Pastikan GPS/Lokasi aktif, lalu tekan "Perbarui Lokasi".';
+                return;
+            }
+
+            if (t.akurasi > AKURASI_MAKS_M) {
+                this.lokasiStatus = 'kurang';
+                this.lokasiPesan = 'Akurasi GPS masih rendah (±' + Math.round(t.akurasi) + ' m). Pindah ke area terbuka atau dekat jendela, lalu tekan "Perbarui Lokasi".';
+                return;
+            }
+
+            this.lokasiStatus = 'siap';
+        },
+
+        // Menghentikan pembacaan GPS dan penghitung waktunya.
+        hentikanLokasi() {
+            if (this._watchId !== null && navigator.geolocation) navigator.geolocation.clearWatch(this._watchId);
+            if (this._timer !== null) clearTimeout(this._timer);
+            this._watchId = null;
+            this._timer = null;
+        },
+
+        // Dipanggil tombol "Perbarui Lokasi": mengosongkan pesan penolakan sebelumnya dan mencari lokasi ulang tanpa memuat ulang halaman (foto yang sudah diambil tetap ada).
+        perbaruiLokasi() {
+            this.kesalahan = '';
+            this.mulaiLokasi();
+        },
+
+        // Memastikan pembacaan lokasi yang akan dikirim tidak basi: bila sudah lebih tua dari UMUR_MAKS_MS (mis. halaman dibiarkan terbuka lama), lokasi diambil ulang sekali tepat sebelum kirim. Mengembalikan false bila gagal atau akurasinya di atas batas.
+        async pastikanLokasiSegar() {
+            if (!this.radiusAktif) return true;
+
+            const t = this._terbaik;
+            if (t && Date.now() - t.waktu <= UMUR_MAKS_MS) return true;
+
+            this.hentikanLokasi();
+            const pos = await new Promise((selesai) => {
+                navigator.geolocation.getCurrentPosition(selesai, () => selesai(null), {
+                    enableHighAccuracy: true,
+                    maximumAge: 0,
+                    timeout: 10000,
+                });
+            });
+            if (!pos) return false;
+
+            this.pakaiPosisi({
+                lat: pos.coords.latitude,
+                lon: pos.coords.longitude,
+                akurasi: pos.coords.accuracy,
+                waktu: Date.now(),
+            });
+            this.lokasiStatus = pos.coords.accuracy <= AKURASI_MAKS_M ? 'siap' : 'kurang';
+            if (this.lokasiStatus === 'kurang') {
+                this.lokasiPesan = 'Akurasi GPS masih rendah (±' + Math.round(pos.coords.accuracy) + ' m). Pindah ke area terbuka atau dekat jendela, lalu tekan "Perbarui Lokasi".';
+            }
+            return this.lokasiStatus === 'siap';
+        },
+
+        // Menentukan apakah form sudah boleh dikirim, yaitu ketika lokasi (jika diwajibkan) sudah siap dan foto (jika diwajibkan) sudah tersedia dan selesai diproses.
         get bisaSubmit() {
             const lokasiSiap = !this.radiusAktif || this.lokasiStatus === 'siap';
-            const fotoSiap = !this.fotoAktif || !!this.fotoPreview;
+            const fotoSiap = !this.fotoAktif || (!!this.fotoPreview && !this.memprosesFoto);
 
             return lokasiSiap && fotoSiap;
         },
+
+        // ---------- Pengiriman ----------
+
+        // Mengirim presensi lewat fetch(): bila ditolak server, pesan alasannya ditampilkan di formulir dan foto tetap ada; bila berhasil, halaman dimuat ulang untuk menampilkan status terbaru (toast sukses di-flash server).
+        async kirim() {
+            if (this.mengirim) return;
+
+            const form = this.$el;
+            if (typeof fetch === 'undefined' || typeof FormData === 'undefined') {
+                // Browser sangat lama: kirim sebagai form biasa (server membalas dengan redirect + toast).
+                form.submit();
+                return;
+            }
+
+            this.kesalahan = '';
+            this.mengirim = true;
+            let berhasil = false;
+
+            try {
+                if (!(await this.pastikanLokasiSegar())) {
+                    this.kesalahan = this.lokasiPesan || 'Lokasi belum bisa diperbarui. Pastikan GPS aktif, lalu tekan "Perbarui Lokasi" dan coba lagi.';
+                    return;
+                }
+
+                const data = new FormData(form);
+                if (this.radiusAktif) {
+                    data.set('latitude', this.latitude);
+                    data.set('longitude', this.longitude);
+                    data.set('accuracy', this.accuracy);
+                }
+                data.set('sumber_foto', this.sumberFoto);
+
+                const res = await fetch(form.action, {
+                    method: 'POST',
+                    body: data,
+                    credentials: 'same-origin',
+                    headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                });
+                const hasil = await res.json().catch(() => null);
+
+                if (res.ok && hasil && hasil.ok) {
+                    berhasil = true;
+                    window.location.reload();
+                    return;
+                }
+
+                // Respons bukan JSON (mis. sesi habis lalu diarahkan ke halaman login): muat ulang agar pengguna melihat kondisi sebenarnya.
+                if (!hasil && res.status !== 419 && res.status !== 429) {
+                    berhasil = true;
+                    window.location.reload();
+                    return;
+                }
+
+                this.tampilkanPenolakan(res.status, hasil);
+            } catch (e) {
+                this.kesalahan = 'Gagal terhubung ke server. Periksa koneksi internet Anda, lalu coba lagi.';
+                if (window.showToast) window.showToast('error', this.kesalahan);
+            } finally {
+                // Pada keberhasilan, tombol dibiarkan nonaktif sampai halaman selesai dimuat ulang.
+                if (!berhasil) this.mengirim = false;
+            }
+        },
+
+        // Menerjemahkan respons penolakan menjadi pesan di formulir, lalu menyiapkan langkah lanjutan sesuai 'kode' alasan penolakan: lokasi dicari ulang otomatis, dan foto galeri yang tidak diizinkan dikosongkan agar karyawan mengambil ulang lewat kamera.
+        tampilkanPenolakan(status, hasil) {
+            let pesan;
+            if (status === 419) pesan = 'Sesi Anda berakhir. Muat ulang halaman lalu coba lagi.';
+            else if (status === 429) pesan = 'Terlalu banyak percobaan. Tunggu sekitar satu menit, lalu coba lagi.';
+            else if (hasil && hasil.errors) pesan = Object.values(hasil.errors)[0][0];
+            else if (hasil && hasil.message) pesan = hasil.message;
+            else pesan = 'Presensi gagal diproses. Silakan coba lagi.';
+
+            this.kesalahan = pesan;
+            if (window.showToast) window.showToast('error', pesan);
+
+            const kode = hasil && hasil.kode;
+            if (['akurasi', 'lokasi_batas', 'lokasi_luar'].includes(kode) && this.radiusAktif) this.mulaiLokasi();
+            if (kode === 'galeri') this.ulangiFoto();
+        },
+
+        // ---------- Foto ----------
+
         // Digunakan untuk membuka akses kamera depan perangkat melalui getUserMedia, agar karyawan dapat mengambil foto selfie langsung untuk presensi.
         async bukaKamera() {
             this.kameraError = '';
+            const saranGaleri = this.galeriAktif
+                ? ' Anda juga dapat memilih foto dari galeri.'
+                : ' Jika kamera HP Anda rusak, hubungi admin untuk meminta izin memakai galeri.';
 
             // Memastikan browser mendukung akses kamera langsung sebelum kamera dibuka.
             if (!navigator.mediaDevices?.getUserMedia) {
-                this.kameraError = 'Browser ini tidak mendukung akses kamera langsung. Silakan pilih foto dari galeri.';
+                this.kameraError = 'Browser ini tidak mendukung akses kamera langsung (atau halaman tidak dibuka lewat HTTPS).' + saranGaleri;
                 return;
             }
 
@@ -223,8 +495,14 @@ document.addEventListener('alpine:init', () => {
                     if (this.$refs.video) this.$refs.video.srcObject = this.stream;
                 });
             } catch (e) {
-                // Menangani kondisi ketika akses kamera ditolak atau gagal, menampilkan pesan alternatif untuk memilih foto dari galeri.
-                this.kameraError = 'Tidak bisa mengakses kamera. Izinkan akses kamera di browser, atau pilih foto dari galeri.';
+                // Menangani kondisi ketika akses kamera ditolak atau gagal, dengan pesan sesuai penyebabnya.
+                if (e && e.name === 'NotAllowedError') {
+                    this.kameraError = 'Izin kamera ditolak. Izinkan akses kamera untuk situs ini di pengaturan browser, lalu coba lagi.' + saranGaleri;
+                } else if (e && e.name === 'NotFoundError') {
+                    this.kameraError = 'Kamera tidak ditemukan di perangkat ini.' + saranGaleri;
+                } else {
+                    this.kameraError = 'Kamera tidak bisa dibuka (mungkin sedang dipakai aplikasi lain).' + saranGaleri;
+                }
             }
         },
         // Digunakan untuk menghentikan stream kamera yang sedang aktif.
@@ -256,14 +534,49 @@ document.addEventListener('alpine:init', () => {
                 this.tutupKamera();
             }, 'image/jpeg', 0.9);
         },
-        // Menangani kondisi ketika karyawan memilih foto secara manual dari galeri perangkat.
-        onFilePicked(event) {
-            const file = event.target.files?.[0];
-            if (file) {
-                this.setFoto(file);
+
+        // Mengecilkan foto (sisi terpanjang maksimal 1280 px) dan mengonversinya ke JPEG. Foto langsung dari kamera HP sering 4-12 MB sehingga melewati batas 5 MB server dan ditolak terus; hasil konversi hanya sekitar 150-400 KB, formatnya selalu JPEG (menghindari penolakan format seperti HEIC), dan metadata EXIF (termasuk lokasi GPS foto) ikut terhapus demi privasi.
+        async kecilkanFoto(file, sisiMaks = 1280, kualitas = 0.85) {
+            const gambar = await muatGambar(file);
+            const lebar = gambar.width || gambar.naturalWidth;
+            const tinggi = gambar.height || gambar.naturalHeight;
+            const skala = Math.min(1, sisiMaks / Math.max(lebar, tinggi));
+
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(lebar * skala));
+            canvas.height = Math.max(1, Math.round(tinggi * skala));
+            const ctx = canvas.getContext('2d');
+            // Latar putih agar gambar PNG transparan tidak menjadi hitam saat dikonversi ke JPEG.
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(gambar, 0, 0, canvas.width, canvas.height);
+            if (gambar.close) gambar.close();
+
+            const blob = await new Promise((selesai) => canvas.toBlob(selesai, 'image/jpeg', kualitas));
+            if (!blob) throw new Error('Gagal mengonversi gambar');
+            return new File([blob], 'presensi-galeri.jpg', { type: 'image/jpeg' });
+        },
+
+        // Menangani kondisi ketika karyawan memilih foto secara manual dari galeri perangkat: foto dikecilkan dan dikonversi dulu sebelum disimpan sebagai foto presensi.
+        async onFilePicked(event) {
+            const input = event.target;
+            const file = input.files?.[0];
+            if (!file) return;
+
+            this.kameraError = '';
+            this.kesalahan = '';
+            this.memprosesFoto = true;
+            try {
+                this.setFoto(await this.kecilkanFoto(file));
                 this.sumberFoto = 'galeri';
+            } catch (e) {
+                input.value = '';
+                this.kameraError = 'Foto ini tidak bisa diproses (format tidak didukung browser). Pilih foto JPG/PNG lain atau ambil foto lewat kamera.';
+            } finally {
+                this.memprosesFoto = false;
             }
         },
+
         // Menyimpan file foto (dari kamera atau galeri) ke input file sesungguhnya agar ikut terkirim bersama form, sekaligus menampilkan pratinjaunya.
         setFoto(file) {
             // Menyalin file yang diambil/dipilih ke input type=file yang sesungguhnya, agar ikut terkirim seperti upload file biasa.

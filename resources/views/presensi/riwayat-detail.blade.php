@@ -177,25 +177,6 @@
             <div>
                 <p class="text-caption text-on-surface-variant mb-2">Foto Presensi Masuk</p>
                 @if($presensi->foto_masuk)
-                    {{-- Menandai asal foto (kamera/galeri) dan peringatan jika pHash-nya terdeteksi mirip
-                    foto sebelumnya milik karyawan ini - keduanya murni PENANDA untuk ditinjau, bukan bukti
-                    pasti kecurangan (lihat App\Support\ImageHash untuk keterbatasannya). --}}
-                    <div class="flex flex-wrap items-center gap-1.5 mb-2">
-                        @if($presensi->sumber_foto_masuk === 'galeri')
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
-                                <span class="material-symbols-outlined text-[14px]">image</span> Dari Galeri
-                            </span>
-                        @elseif($presensi->sumber_foto_masuk === 'kamera')
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-success bg-success/10 px-2 py-0.5 rounded-full">
-                                <span class="material-symbols-outlined text-[14px]">photo_camera</span> Dari Kamera
-                            </span>
-                        @endif
-                        @if($presensi->foto_masuk_mirip_sebelumnya)
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
-                                <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
-                            </span>
-                        @endif
-                    </div>
                     <div x-data="{ previewFotoMasuk: false }">
                         <button type="button" @click="previewFotoMasuk = true" title="Lihat foto ukuran penuh" class="block">
                             <img src="{{ route('presensi.foto', [$presensi, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-32 h-32 object-cover rounded-xl border border-outline-variant/30 hover:opacity-90 transition-opacity">
@@ -213,6 +194,25 @@
                                 <img src="{{ route('presensi.foto', [$presensi, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-full h-auto rounded-xl">
                             </div>
                         </div>
+                    </div>
+                    {{-- Menandai asal foto (kamera/galeri) - badge ditempatkan DI BAWAH foto presensi - dan peringatan jika pHash-nya terdeteksi mirip
+                    foto sebelumnya milik karyawan ini - keduanya murni PENANDA untuk ditinjau, bukan bukti
+                    pasti kecurangan (lihat App\Support\ImageHash untuk keterbatasannya). --}}
+                    <div class="flex flex-wrap items-center gap-1.5 mt-2">
+                        @if($presensi->sumber_foto_masuk === 'galeri')
+                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
+                                <span class="material-symbols-outlined text-[14px]">image</span> Dari Galeri
+                            </span>
+                        @elseif($presensi->sumber_foto_masuk === 'kamera')
+                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-success bg-success/10 px-2 py-0.5 rounded-full">
+                                <span class="material-symbols-outlined text-[14px]">photo_camera</span> Dari Kamera
+                            </span>
+                        @endif
+                        @if($presensi->foto_masuk_mirip_sebelumnya)
+                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
+                                <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
+                            </span>
+                        @endif
                     </div>
                 @else
                     <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
@@ -246,23 +246,6 @@
             <div>
                 <p class="text-caption text-on-surface-variant mb-2">Foto Presensi Pulang</p>
                 @if($presensi->foto_pulang)
-                    {{-- Lihat penjelasan lengkap pada blok Foto Presensi Masuk di atas. --}}
-                    <div class="flex flex-wrap items-center gap-1.5 mb-2">
-                        @if($presensi->sumber_foto_pulang === 'galeri')
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
-                                <span class="material-symbols-outlined text-[14px]">image</span> Dari Galeri
-                            </span>
-                        @elseif($presensi->sumber_foto_pulang === 'kamera')
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-success bg-success/10 px-2 py-0.5 rounded-full">
-                                <span class="material-symbols-outlined text-[14px]">photo_camera</span> Dari Kamera
-                            </span>
-                        @endif
-                        @if($presensi->foto_pulang_mirip_sebelumnya)
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
-                                <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
-                            </span>
-                        @endif
-                    </div>
                     <div x-data="{ previewFotoPulang: false }">
                         <button type="button" @click="previewFotoPulang = true" title="Lihat foto ukuran penuh" class="block">
                             <img src="{{ route('presensi.foto', [$presensi, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-32 h-32 object-cover rounded-xl border border-outline-variant/30 hover:opacity-90 transition-opacity">
@@ -280,6 +263,23 @@
                                 <img src="{{ route('presensi.foto', [$presensi, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-full h-auto rounded-xl">
                             </div>
                         </div>
+                    </div>
+                    {{-- Badge sumber foto ditempatkan DI BAWAH foto presensi; lihat penjelasan lengkap pada blok Foto Presensi Masuk di atas. --}}
+                    <div class="flex flex-wrap items-center gap-1.5 mt-2">
+                        @if($presensi->sumber_foto_pulang === 'galeri')
+                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
+                                <span class="material-symbols-outlined text-[14px]">image</span> Dari Galeri
+                            </span>
+                        @elseif($presensi->sumber_foto_pulang === 'kamera')
+                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-success bg-success/10 px-2 py-0.5 rounded-full">
+                                <span class="material-symbols-outlined text-[14px]">photo_camera</span> Dari Kamera
+                            </span>
+                        @endif
+                        @if($presensi->foto_pulang_mirip_sebelumnya)
+                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
+                                <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
+                            </span>
+                        @endif
                     </div>
                 @else
                     <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">

@@ -94,57 +94,70 @@
 
 {{-- Izin Akses Galeri --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8 mt-6"
-    x-data='izinGaleriPanel(@json($karyawanList), "{{ csrf_token() }}", "{{ route('setting.izinGaleri') }}")'>
-    <div class="flex items-center justify-between gap-4">
-        <p class="font-bold text-lg">Izin Akses Galeri</p>
-        {{-- Tombol tambah baris --}}
-        <button type="button" @click="tambahBaris()"
-            class="shrink-0 bg-primary-container text-on-primary-container font-semibold px-5 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2 w-fit">
-            <span class="material-symbols-outlined text-lg">add</span> Tambah Izin Akses
+    x-data='izinGaleriPanel(@json($karyawanList, JSON_HEX_APOS | JSON_HEX_AMP), @json($izinAktif, JSON_HEX_APOS | JSON_HEX_AMP), "{{ csrf_token() }}", "{{ route('setting.izinGaleri') }}")'>
+    <p class="font-bold text-lg">Izin Akses Galeri</p>
+    <p class="text-caption text-on-surface-variant mb-4">Izinkan karyawan mengunggah foto presensi dari galeri (mis. kamera HP rusak). Izin berlaku sementara dan otomatis berakhir pada tanggal yang tertera.</p>
+
+    {{-- Form pemberian izin baru --}}
+    <div class="grid grid-cols-1 md:grid-cols-[1fr_auto_auto] gap-3 items-end p-4 rounded-lg border border-outline-variant/40 bg-surface-container-low/40">
+        <div>
+            <label class="block text-body-md font-semibold mb-1.5">Karyawan</label>
+            <select x-model="form.idKaryawan" :disabled="loading"
+                class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus disabled:opacity-60 disabled:cursor-not-allowed">
+                <option value="">Pilih karyawan</option>
+                <template x-for="k in daftarKaryawan" :key="k.id">
+                    <option :value="k.id" x-text="k.nama"></option>
+                </template>
+                <option value="semua">Semua Karyawan Aktif</option>
+            </select>
+        </div>
+
+        <div>
+            <label class="block text-body-md font-semibold mb-1.5">Berlaku Izin Akses Galeri</label>
+            <div class="flex items-center rounded-lg border border-outline-variant overflow-hidden w-full md:w-56">
+                <input type="number" min="1" max="30" placeholder="cth. 3" x-model="form.durasiHari" :disabled="loading"
+                    class="w-full px-4 py-2.5 bg-surface-container-lowest text-body-md form-input-focus border-0 disabled:opacity-60 disabled:cursor-not-allowed">
+                <span class="px-3 text-body-md text-on-surface-variant bg-surface-container-low border-l border-outline-variant whitespace-nowrap">hari</span>
+            </div>
+        </div>
+
+        <button type="button" @click="aktifkan()"
+            :disabled="loading || !form.idKaryawan || !form.durasiHari"
+            class="bg-primary text-on-primary font-semibold px-5 py-2.5 rounded-lg hover:shadow-md transition-all whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
+            <span x-show="!loading">Aktifkan Izin</span>
+            <span x-show="loading" x-cloak>Memproses...</span>
         </button>
     </div>
-    <p class="text-caption text-on-surface-variant mb-4">Izinkan akses galeri untuk mengunggah foto presensi.</p>
+    <p class="text-caption text-on-surface-variant mt-2">Durasi dihitung termasuk hari ini (1 hari = hanya hari ini), maksimal 30 hari. Memberi izin ke karyawan yang sudah punya izin akan memperbarui masa berlakunya.</p>
 
-    <div class="space-y-3">
-        {{-- Baris dinamis --}}
-        <template x-for="(baris, index) in rows" :key="baris.key">
-            <div class="grid grid-cols-1 md:grid-cols-[1fr_auto_auto] gap-3 items-end p-4 rounded-lg border border-outline-variant/40 bg-surface-container-low/40">
-                {{-- Dropdown karyawan --}}
-                <div>
-                    <label class="block text-body-md font-semibold mb-1.5">Karyawan</label>
-                    <select x-model="baris.idKaryawan" :disabled="baris.aktif || baris.loading"
-                        class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus disabled:opacity-60 disabled:cursor-not-allowed">
-                        <option value="">Pilih karyawan</option>
-                        <template x-for="k in daftarKaryawan" :key="k.id">
-                            <option :value="k.id" x-text="k.nama"></option>
-                        </template>
-                        <option value="semua">Semua Karyawan</option>
-                    </select>
-                </div>
+    {{-- Daftar izin yang sedang berlaku (dibaca dari database, tetap tampil setelah halaman di-refresh) --}}
+    <div class="mt-6">
+        <p class="text-body-md font-semibold mb-2">Izin yang sedang berlaku <span class="text-on-surface-variant font-normal" x-text="'(' + izinAktif.length + ')'"></span></p>
 
-                {{-- Input durasi berlaku izin akses Galeri, dalam satuan hari (maksimal 30 hari). --}}
-                <div>
-                    <label class="block text-body-md font-semibold mb-1.5">Berlaku Izin Akses Galeri</label>
-                    <div class="flex items-center rounded-lg border border-outline-variant overflow-hidden w-full md:w-56">
-                        <input type="number" min="1" max="30" placeholder="cth. 3" x-model="baris.durasiHari" :disabled="baris.aktif || baris.loading"
-                            class="w-full px-4 py-2.5 bg-surface-container-lowest text-body-md form-input-focus border-0 disabled:opacity-60 disabled:cursor-not-allowed">
-                        <span class="px-3 text-body-md text-on-surface-variant bg-surface-container-low border-l border-outline-variant whitespace-nowrap">hari</span>
-                    </div>
-                </div>
-
-                {{-- "Aktifkan Izin" ketika belum aktif, berganti menjadi "Cabut Izin"
-                     setelah diaktifkan. Mencabut izin mengembalikan baris ke kondisi default (baris 1). --}}
-                <button type="button" @click="toggleIzin(index)"
-                    :disabled="baris.loading || !baris.idKaryawan || (!baris.aktif && !baris.durasiHari)"
-                    :class="baris.aktif
-                        ? 'border border-error/40 text-error hover:bg-error/5'
-                        : 'bg-primary text-on-primary hover:shadow-md'"
-                    class="font-semibold px-5 py-2.5 rounded-lg transition-all whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed">
-                    <span x-show="!baris.loading" x-text="baris.aktif ? 'Cabut Izin' : 'Aktifkan Izin'"></span>
-                    <span x-show="baris.loading" x-cloak>Memproses...</span>
-                </button>
-            </div>
+        <template x-if="izinAktif.length === 0">
+            <p class="text-caption text-on-surface-variant py-4 text-center border border-dashed border-outline-variant/60 rounded-lg">Belum ada karyawan yang diberi izin akses galeri.</p>
         </template>
+
+        <div class="space-y-2">
+            <template x-for="izin in izinAktif" :key="izin.id">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-lg border border-outline-variant/40">
+                    <div class="min-w-0">
+                        <p class="font-semibold text-body-md truncate" x-text="izin.nama"></p>
+                        <p class="text-caption text-on-surface-variant">
+                            Berlaku sampai <span class="font-semibold" x-text="izin.sampai"></span>
+                            <span x-show="izin.diberikan_oleh && izin.diberikan_oleh !== '-'">
+                                &middot; diberikan oleh <span x-text="izin.diberikan_oleh"></span>
+                                <span x-show="izin.diberikan_pada" x-text="'(' + izin.diberikan_pada + ')'"></span>
+                            </span>
+                        </p>
+                    </div>
+                    <button type="button" @click="cabut(izin)" :disabled="loading"
+                        class="shrink-0 border border-error/40 text-error font-semibold px-4 py-2 rounded-lg hover:bg-error/5 transition-all disabled:opacity-50 disabled:cursor-not-allowed">
+                        Cabut Izin
+                    </button>
+                </div>
+            </template>
+        </div>
     </div>
 </div>
 @endsection
@@ -154,30 +167,22 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
 <script>
-    // Mengelola baris-baris dinamis pemberian/pencabutan izin akses Galeri pada "Izin Akses
-    // Galeri" di halaman Setting Presensi. Setiap baris independen: mengaktifkan/mencabut izin pada
-    // satu baris tidak memengaruhi baris lain, dan langsung memanggil endpoint
-    // PengaturanController::izinGaleri() lewat fetch() tanpa memuat ulang halaman.
-    function izinGaleriPanel(daftarKaryawan, csrfToken, endpointUrl) {
+    // Mengelola panel "Izin Akses Galeri" pada halaman Setting Presensi. Daftar izin yang sedang berlaku
+    // DIBACA DARI DATABASE saat halaman dimuat (parameter izinAwal, dari PengaturanController::edit()),
+    // sehingga tetap tampil setelah halaman di-refresh. Setiap kali admin mengaktifkan/mencabut izin,
+    // server mengembalikan daftar izin terbaru (respons JSON 'izin') dan tampilan langsung disinkronkan
+    // dengannya - tanpa memuat ulang halaman.
+    function izinGaleriPanel(daftarKaryawan, izinAwal, csrfToken, endpointUrl) {
         return {
             daftarKaryawan: daftarKaryawan,
-            rows: [{ key: 1, idKaryawan: '', durasiHari: '', aktif: false, loading: false }],
-            counter: 1,
+            izinAktif: izinAwal,
+            form: { idKaryawan: '', durasiHari: '' },
+            loading: false,
 
-            // Menambahkan baris baru dengan kondisi default yang sama seperti baris pertama.
-            tambahBaris() {
-                this.counter++;
-                this.rows.push({ key: this.counter, idKaryawan: '', durasiHari: '', aktif: false, loading: false });
-            },
-
-            // Mengaktifkan izin (jika baris belum aktif) atau mencabutnya (jika baris sedang aktif),
-            // lalu memperbarui tampilan baris sesuai hasil dari server.
-            async toggleIzin(index) {
-                const baris = this.rows[index];
-                if (baris.loading) return;
-
-                const akanMencabut = baris.aktif;
-                baris.loading = true;
+            // Mengirim permintaan aktifkan/cabut ke server, lalu memperbarui daftar dari respons server.
+            async kirim(idKaryawan, aktifkan, durasiHari) {
+                if (this.loading) return false;
+                this.loading = true;
 
                 try {
                     const res = await fetch(endpointUrl, {
@@ -188,40 +193,42 @@
                             'X-CSRF-TOKEN': csrfToken,
                         },
                         body: JSON.stringify({
-                            id_karyawan: baris.idKaryawan,
-                            aktifkan: akanMencabut ? '0' : '1',
-                            durasi_hari: baris.durasiHari,
+                            id_karyawan: idKaryawan,
+                            aktifkan: aktifkan ? '1' : '0',
+                            durasi_hari: durasiHari,
                         }),
                     });
 
                     const data = await res.json().catch(() => null);
 
                     if (!res.ok) {
-                        const pesan = (data && data.message) || (data && data.errors && Object.values(data.errors)[0][0]) || 'Gagal memproses izin akses galeri.';
+                        const pesan = (data && data.errors && Object.values(data.errors)[0][0])
+                            || (data && data.message)
+                            || (res.status === 419 ? 'Sesi Anda berakhir. Muat ulang halaman lalu coba lagi.' : 'Gagal memproses izin akses galeri.');
                         showToast('error', pesan);
-                        return;
+                        return false;
                     }
 
-                    if (akanMencabut) {
-                        // Izin dicabut - kembalikan baris ke kondisi default (seperti baris 1).
-                        baris.idKaryawan = '';
-                        baris.durasiHari = '';
-                        baris.aktif = false;
-                    } else {
-                        // Izin diaktifkan - tombol berganti menjadi "Cabut Izin".
-                        baris.aktif = true;
-                    }
-
-                    // Menampilkan pesan validasi (aktifkan/cabut) dari server, mis. "Budi diizinkan
-                    // memilih foto dari galeri untuk presensi." atau "Izin akses galeri Budi telah dicabut."
-                    if (data && data.message) {
-                        showToast('success', data.message);
-                    }
+                    if (data && Array.isArray(data.izin)) this.izinAktif = data.izin;
+                    if (data && data.message) showToast('success', data.message);
+                    return true;
                 } catch (e) {
                     showToast('error', 'Gagal terhubung ke server. Silakan coba lagi.');
+                    return false;
                 } finally {
-                    baris.loading = false;
+                    this.loading = false;
                 }
+            },
+
+            // Memberikan izin sesuai isian form; form dikosongkan hanya bila berhasil.
+            async aktifkan() {
+                const ok = await this.kirim(this.form.idKaryawan, true, this.form.durasiHari);
+                if (ok) this.form = { idKaryawan: '', durasiHari: '' };
+            },
+
+            // Mencabut izin milik satu karyawan pada daftar.
+            async cabut(izin) {
+                await this.kirim(izin.id, false, '');
             },
         };
     }

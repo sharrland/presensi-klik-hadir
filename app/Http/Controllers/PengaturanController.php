@@ -5,18 +5,22 @@ namespace App\Http\Controllers;
 use App\Models\Karyawan;
 use App\Models\Pengaturan;
 use App\Support\Toast;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 // Digunakan untuk mengelola halaman Pengaturan Presensi, meliputi pengaturan foto selfie dan radius lokasi
 // presensi, serta pemberian/pencabutan izin akses "Pilih dari Galeri" saat presensi per-karyawan (atau
-// sekaligus untuk semua karyawan) - lihat Karyawan::bolehGaleri() untuk bagaimana izin ini dipakai saat
-// presensi.
+// sekaligus untuk semua karyawan aktif) - lihat Karyawan::bolehGaleri() untuk bagaimana izin ini dipakai
+// saat presensi.
 class PengaturanController extends Controller
 {
-    // Menampilkan halaman edit Pengaturan beserta data pengaturan aktif saat ini dan daftar karyawan
-    // berstatus aktif (dipakai untuk dropdown pemberian izin akses Galeri).
+    // Menampilkan halaman edit Pengaturan beserta data pengaturan aktif saat ini, daftar karyawan
+    // berstatus aktif (dipakai untuk dropdown pemberian izin akses Galeri), dan daftar izin galeri yang
+    // MASIH BERLAKU saat ini - supaya panel "Izin Akses Galeri" tetap menampilkan kondisi sebenarnya dari
+    // database setiap kali halaman dibuka ulang (sebelumnya panel selalu mulai kosong sehingga izin yang
+    // sebenarnya sudah tersimpan terlihat seperti "hilang" setelah refresh).
     public function edit(): View
     {
         return view('pengaturan.edit', [
@@ -26,6 +30,7 @@ class PengaturanController extends Controller
                 ->where('user.status', 'aktif')
                 ->orderBy('user.nama')
                 ->get(['karyawan.id_karyawan as id', 'user.nama as nama']),
+            'izinAktif' => $this->daftarIzinAktif(),
         ]);
     }
 
@@ -56,10 +61,11 @@ class PengaturanController extends Controller
 
     // Menangani proses admin memberikan atau mencabut izin akses "Pilih dari Galeri" saat presensi,
     // untuk satu karyawan tertentu (mis. karena kamera HP-nya sedang rusak) ataupun sekaligus untuk
-    // SEMUA karyawan ('id_karyawan' bernilai "semua") - lihat Karyawan::bolehGaleri() untuk bagaimana
+    // SEMUA karyawan aktif ('id_karyawan' bernilai "semua") - lihat Karyawan::bolehGaleri() untuk bagaimana
     // izin ini dipakai saat presensi. Dipanggil lewat fetch() dari kartu "Izin Akses Galeri" pada
-    // halaman Setting Presensi, sehingga respons dikembalikan sebagai JSON.
-    public function izinGaleri(Request $request): \Illuminate\Http\JsonResponse|RedirectResponse
+    // halaman Setting Presensi, sehingga respons dikembalikan sebagai JSON beserta daftar izin terbaru
+    // ('izin') agar tampilan panel langsung sinkron dengan database tanpa perlu refresh.
+    public function izinGaleri(Request $request): JsonResponse|RedirectResponse
     {
         $data = $request->validate([
             'id_karyawan' => ['required'],
@@ -71,28 +77,36 @@ class PengaturanController extends Controller
         ], [
             'id_karyawan.required' => 'Pilih karyawan terlebih dahulu.',
             'durasi_hari.required_if' => 'Isi berapa hari izin ini berlaku (maksimal 30 hari).',
+            'durasi_hari.integer' => 'Durasi izin harus berupa angka bulat (hari).',
+            'durasi_hari.min' => 'Durasi izin minimal 1 hari.',
+            'durasi_hari.max' => 'Durasi izin maksimal 30 hari.',
         ]);
 
-        // Menentukan target pembaruan: satu karyawan tertentu, atau seluruh karyawan sekaligus ketika
-        // 'id_karyawan' bernilai "semua".
+        // Menentukan target pembaruan: satu karyawan tertentu, atau seluruh karyawan AKTIF sekaligus ketika
+        // 'id_karyawan' bernilai "semua". Akun berstatus nonaktif sengaja tidak ikut diberi izin (tidak
+        // bisa login, dan izin yang tidak terlihat di daftar akan sulit dicabut).
         $semuaKaryawan = $data['id_karyawan'] === 'semua';
 
         if (! $semuaKaryawan && ! Karyawan::where('id_karyawan', $data['id_karyawan'])->exists()) {
             abort(404);
         }
 
-        // Nama karyawan (atau "Semua karyawan") disisipkan ke pesan validasi supaya admin tahu persis
+        // Nama karyawan (atau "Semua karyawan") disisipkan ke pesan agar admin tahu persis
         // siapa yang baru diberi/dicabut izinnya, alih-alih pesan generik "karyawan ini".
         $namaUntukPesan = $semuaKaryawan
-            ? 'semua karyawan'
+            ? 'semua karyawan aktif'
             : Karyawan::with('user')->find($data['id_karyawan'])->user->nama;
 
-        $query = $semuaKaryawan ? Karyawan::query() : Karyawan::where('id_karyawan', $data['id_karyawan']);
+        $query = $semuaKaryawan
+            ? Karyawan::query()->whereHas('user', fn ($q) => $q->where('status', 'aktif'))
+            : Karyawan::where('id_karyawan', $data['id_karyawan']);
 
         if ($data['aktifkan'] === '1') {
+            // "Berlaku N hari" dihitung TERMASUK hari ini (N = 1 berarti hanya hari ini). Sebelumnya
+            // addDays(N) membuat izin berlaku N+1 hari kalender karena tanggal berlakunya inklusif.
             $query->update([
                 'izin_galeri_aktif' => true,
-                'izin_galeri_berlaku_sampai' => now()->addDays((int) $data['durasi_hari'])->toDateString(),
+                'izin_galeri_berlaku_sampai' => now()->addDays((int) $data['durasi_hari'] - 1)->toDateString(),
                 'izin_galeri_diberikan_oleh' => session('auth_user')['id_user'],
                 'izin_galeri_diberikan_pada' => now(),
             ]);
@@ -105,11 +119,36 @@ class PengaturanController extends Controller
         }
 
         if ($request->wantsJson()) {
-            return response()->json(['message' => $pesan]);
+            return response()->json(['message' => $pesan, 'izin' => $this->daftarIzinAktif()]);
         }
 
         Toast::success($pesan);
 
         return back();
+    }
+
+    // Mengambil daftar karyawan yang izin galerinya MASIH BERLAKU hari ini (aktif dan belum lewat tanggal
+    // berlakunya), lengkap dengan jejak audit siapa pemberi izin dan kapan - format sudah disiapkan agar
+    // langsung bisa dipakai oleh panel Alpine di halaman Setting maupun respons JSON izinGaleri().
+    // Kondisinya sengaja sama dengan Karyawan::bolehGaleri() supaya yang tampil di panel = yang berlaku
+    // saat presensi.
+    private function daftarIzinAktif(): array
+    {
+        return Karyawan::query()
+            ->with(['user:id_user,nama', 'pemberiIzinGaleri:id_user,nama'])
+            ->where('izin_galeri_aktif', true)
+            ->whereNotNull('izin_galeri_berlaku_sampai')
+            ->whereDate('izin_galeri_berlaku_sampai', '>=', today())
+            ->get()
+            ->sortBy(fn ($k) => $k->user->nama ?? '')
+            ->map(fn ($k) => [
+                'id' => $k->id_karyawan,
+                'nama' => $k->user->nama ?? '-',
+                'sampai' => $k->izin_galeri_berlaku_sampai->format('d/m/Y'),
+                'diberikan_oleh' => $k->pemberiIzinGaleri->nama ?? '-',
+                'diberikan_pada' => $k->izin_galeri_diberikan_pada?->format('d/m/Y H:i'),
+            ])
+            ->values()
+            ->all();
     }
 }

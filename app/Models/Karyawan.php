@@ -16,9 +16,12 @@ class Karyawan extends Model
     const UPDATED_AT = null;
 
     // Menentukan kolom yang boleh diisi secara massal untuk data Karyawan.
+    // CATATAN: 'izin_galeri_alasan' SENGAJA dihapus dari daftar ini (lihat migration
+    // 2026_09_30_000001_bersihkan_atribut_tidak_terpakai.php) - kolomnya sudah dihapus dari database
+    // karena tidak pernah benar-benar diisi atau ditampilkan oleh kode aplikasi mana pun.
     protected $fillable = [
         'id_user', 'id_jabatan', 'id_shift', 'no_hp', 'alamat', 'tanggal_masuk',
-        'izin_galeri_aktif', 'izin_galeri_berlaku_sampai', 'izin_galeri_alasan',
+        'izin_galeri_aktif', 'izin_galeri_berlaku_sampai',
         'izin_galeri_diberikan_oleh', 'izin_galeri_diberikan_pada',
     ];
 
@@ -31,7 +34,8 @@ class Karyawan extends Model
     ];
 
     // Menentukan apakah karyawan ini SAAT INI diizinkan memakai opsi "Pilih dari Galeri" saat presensi
-    // (mis. karena kamera HP-nya sedang rusak - lihat KaryawanController::izinGaleri()). Izin dianggap
+    // (mis. karena kamera HP-nya sedang rusak - diberikan admin lewat halaman Setting, lihat
+    // PengaturanController::izinGaleri()). Izin dianggap
     // TIDAK berlaku lagi begitu melewati izin_galeri_berlaku_sampai, TANPA perlu proses terjadwal (cron)
     // yang mematikannya - pengecekan tanggal dilakukan langsung di sini setiap kali dipanggil, sehingga
     // izin "sementara" tidak diam-diam jadi permanen hanya karena admin lupa mencabutnya secara manual.
@@ -42,14 +46,14 @@ class Karyawan extends Model
         }
 
         // Izin tanpa tanggal berlaku eksplisit (data lama/tidak lewat form standar) dianggap TIDAK
-        // berlaku - form KaryawanController::izinGaleri() selalu mewajibkan tanggal ini diisi, jadi NULL
+        // berlaku - PengaturanController::izinGaleri() selalu mengisi tanggal ini, jadi NULL
         // di sini adalah sinyal data tidak konsisten, bukan "berlaku selamanya".
         if ($this->izin_galeri_berlaku_sampai === null) {
             return false;
         }
 
-        return $this->izin_galeri_berlaku_sampai->endOfDay()->isFuture()
-            || $this->izin_galeri_berlaku_sampai->isToday();
+        // Tanggal berlaku bersifat inklusif: izin masih berlaku sepanjang hari terakhirnya.
+        return $this->izin_galeri_berlaku_sampai->gte(today());
     }
 
     // Mengambil data akun user yang terhubung dengan karyawan ini.
@@ -71,7 +75,7 @@ class Karyawan extends Model
     }
 
     // Mengambil data akun admin yang memberikan izin galeri (jika ada) - dipakai untuk menampilkan jejak
-    // audit "diizinkan oleh siapa" di halaman Edit Karyawan.
+    // audit "diizinkan oleh siapa" pada daftar izin di halaman Setting.
     public function pemberiIzinGaleri(): BelongsTo
     {
         return $this->belongsTo(User::class, 'izin_galeri_diberikan_oleh', 'id_user');

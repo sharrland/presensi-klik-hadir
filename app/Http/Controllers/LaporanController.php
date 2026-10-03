@@ -675,8 +675,64 @@ class LaporanController extends Controller
                 'status_label' => $statusLabel,
                 'status_kelas' => $kodeInfo['kelas'],
                 'keterangan' => $p->keterangan ?: $this->keteranganRingkasRiwayat($kodeInfo, $p),
+                // Nama shift dan jam shift dipisah agar tabel Riwayat Presensi (web & PDF) bisa menampilkannya
+                // dua baris: "nama shift" lalu "(jam shift)" sesuai format tabel yang diminta.
+                'shift_jam' => $shift ? '(' . Carbon::parse($shift->jam_masuk)->format('H:i') . '-' . Carbon::parse($shift->jam_pulang)->format('H:i') . ')' : '',
+                // Status & keterangan final dipecah per sisi (masuk/pulang) karena tabel Riwayat Presensi
+                // menampilkan dua baris (MASUK dan PULANG) untuk setiap tanggal.
+                'sisi' => $this->statusPerSisi($kodeInfo, $p),
             ];
         });
+    }
+
+    // Memecah status presensi final (hasil kodeHari()) menjadi status untuk baris MASUK dan baris PULANG pada tabel
+    // Riwayat Presensi, sehingga kedua baris tetap konsisten dengan kalender Rekap Presensi Bulanan:
+    // - Izin/Sakit/Cuti/Libur berlaku untuk seluruh hari, jadi kedua baris menampilkan status yang sama.
+    // - Tepat Waktu/Terlambat/Tidak Presensi Masuk/Tidak Presensi Pulang/Tidak Presensi dipisah menjadi
+    //   status sisi masuk dan sisi pulang. Keterangan manual hasil Koreksi Presensi (jika ada) tampil di kedua baris.
+    private function statusPerSisi(array $kodeInfo, Presensi $p): array
+    {
+        $kode = $kodeInfo['kode'];
+        $manual = $p->keterangan ?: null;
+        $sisi = fn (string $warna, string $label, string $keterangan) => [
+            'label' => $label,
+            'kelas' => self::WARNA[$warna]['kelas'],
+            'bg' => self::WARNA[$warna]['bg'],
+            'text' => self::WARNA[$warna]['text'],
+            'keterangan' => $manual ?: $keterangan,
+        ];
+
+        // Menangani kondisi status yang berlaku untuk seluruh hari (Izin/Sakit/Cuti/Libur): kedua baris sama.
+        if (! in_array($kode, ['v', 'TL', 'TP', 'TM', 'A'], true)) {
+            $sama = [
+                'label' => $kodeInfo['tooltip'] ?? self::labelKode($kode),
+                'kelas' => $kodeInfo['kelas'],
+                'bg' => $kodeInfo['bg'],
+                'text' => $kodeInfo['text'],
+                'keterangan' => $manual ?: $this->keteranganRingkasRiwayat($kodeInfo, $p),
+            ];
+
+            return ['masuk' => $sama, 'pulang' => $sama];
+        }
+
+        // Menentukan apakah presensi masuk tercatat terlambat (TP = masuk tercatat tetapi tidak presensi pulang, sehingga ketepatan masuknya dibaca dari kolom status).
+        $terlambat = $kode === 'TL' || ($kode === 'TP' && $p->status === 'Terlambat');
+
+        $masuk = match (true) {
+            $kode === 'TM' => $sisi('TidakMasuk', 'Tidak Presensi Masuk', 'Tidak presensi masuk'),
+            $kode === 'A' => $sisi('Alpha', 'Tidak Presensi', 'Tidak presensi'),
+            $terlambat => $sisi('Terlambat', 'Terlambat', $p->menit_terlambat ? "Terlambat {$p->menit_terlambat} menit" : 'Terlambat'),
+            default => $sisi('TepatWaktu', 'Tepat Waktu', 'Masuk tepat waktu'),
+        };
+
+        $pulang = match (true) {
+            $kode === 'A' => $sisi('Alpha', 'Tidak Presensi', 'Tidak presensi'),
+            $kode === 'TP' => $sisi('TidakPulang', 'Tidak Presensi Pulang', 'Tidak presensi pulang'),
+            $p->jam_pulang === null => $sisi('Libur', 'Belum Pulang', 'Belum presensi pulang'),
+            default => $sisi('TepatWaktu', 'Sudah Pulang', 'Presensi pulang tercatat'),
+        };
+
+        return ['masuk' => $masuk, 'pulang' => $pulang];
     }
 
     // Menyusun label sumber foto (Kamera/Galeri) untuk satu sisi presensi (masuk/pulang), dipakai kolom "Sumber Foto Masuk"/"Sumber Foto Keluar" pada tampilan web, PDF, dan ekspor Excel Riwayat Presensi.

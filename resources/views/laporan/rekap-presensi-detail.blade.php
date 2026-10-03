@@ -134,140 +134,133 @@
 
     {{-- Menampilkan daftar riwayat presensi harian karyawan beserta bukti foto, sumber foto, dan lokasi tercatat masuk/pulang. --}}
     <div class="overflow-x-auto">
-        <table class="w-full text-left border-collapse">
+        {{-- Susunan kolom mengikuti format tabel Riwayat Presensi: NO | TANGGAL | SHIFT | JENIS | FOTO | SUMBER FOTO | LOKASI | STATUS | KETERANGAN.
+             Setiap tanggal tampil dua baris (MASUK dan PULANG); kolom No, Tanggal, dan Shift digabung (rowspan=2).
+             Peringatan "Mirip Foto Lama" (pHash) ditampilkan di kolom Sumber Foto, bukan di kolom Foto. --}}
+        <table class="w-full text-left border-collapse border border-outline-variant/40">
             <thead>
-                <tr class="bg-surface-container-low/50 border-b border-outline-variant/20">
-                    <th class="py-3 px-4 font-label-md text-label-md text-secondary uppercase w-14">No</th>
-                    <x-sortable-th field="tanggal" label="Tanggal" sort-param="sort_riwayat" dir-param="dir_riwayat" />
-                    <x-sortable-th field="shift" label="Shift" sort-param="sort_riwayat" dir-param="dir_riwayat" />
-                    <x-sortable-th field="jam_masuk" label="Jam Masuk" sort-param="sort_riwayat" dir-param="dir_riwayat" />
-                    <th class="py-3 px-4 font-label-md text-label-md text-secondary uppercase">Foto Masuk</th>
-                    <th class="py-3 px-4 font-label-md text-label-md text-secondary uppercase">Sumber Foto Masuk</th>
-                    <th class="py-3 px-4 font-label-md text-label-md text-secondary uppercase">Lokasi Masuk</th>
-                    <x-sortable-th field="jam_pulang" label="Jam Pulang" sort-param="sort_riwayat" dir-param="dir_riwayat" />
-                    <th class="py-3 px-4 font-label-md text-label-md text-secondary uppercase">Foto Pulang</th>
-                    <th class="py-3 px-4 font-label-md text-label-md text-secondary uppercase">Sumber Foto Keluar</th>
-                    <th class="py-3 px-4 font-label-md text-label-md text-secondary uppercase">Lokasi Keluar</th>
-                    <x-sortable-th field="status" label="Status Presensi" sort-param="sort_riwayat" dir-param="dir_riwayat" />
+                <tr class="bg-surface-container-low/50">
+                    <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center w-14">No</th>
+                    <x-sortable-th field="tanggal" label="Tanggal" align="center" sort-param="sort_riwayat" dir-param="dir_riwayat" />
+                    <x-sortable-th field="shift" label="Shift" align="center" sort-param="sort_riwayat" dir-param="dir_riwayat" />
+                    <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Jenis</th>
+                    <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Foto</th>
+                    <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Sumber Foto</th>
+                    <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Lokasi</th>
+                    <x-sortable-th field="status" label="Status" align="center" sort-param="sort_riwayat" dir-param="dir_riwayat" />
+                    <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Keterangan</th>
                 </tr>
             </thead>
-            <tbody class="divide-y divide-outline-variant/20">
+            <tbody>
                 @forelse($riwayatData as $row)
                     @php $p = $row['presensi']; @endphp
-                    <tr class="hover:bg-surface-container-low/30">
-                        <td class="py-3 px-4 text-on-surface-variant align-top">{{ $riwayatData->firstItem() + $loop->index }}</td>
-                        <td class="py-3 px-4 whitespace-nowrap align-top">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
-                        <td class="py-3 px-4 align-top">{{ $row['shift_label'] }}</td>
-                        <td class="py-3 px-4 align-top">{{ $row['jam_masuk']?->format('H:i') ?? '-' }}</td>
-                        {{-- Menampilkan status presensi masuk dengan pola tampilan foto/lokasi yang SAMA
-                             seperti halaman Riwayat Presensi > Detail Presensi (peringatan
-                             foto mirip, modal pratinjau ukuran penuh, dan peta lokasi tertanam). --}}
-                        <td class="py-3 px-4 align-top">
-                            @if($p->foto_masuk)
-                                <div class="flex flex-wrap items-center gap-1 mb-1.5">
-                                    @if($p->foto_masuk_mirip_sebelumnya)
-                                        <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
-                                            <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
-                                        </span>
+                    {{-- Menampilkan dua baris (MASUK lalu PULANG) untuk satu data presensi. --}}
+                    @foreach(['masuk', 'pulang'] as $jenis)
+                        @php
+                            $adaFoto = (bool) $p->{'foto_' . $jenis};
+                            $sumberFoto = $p->{'sumber_foto_' . $jenis};
+                            $miripFoto = (bool) $p->{'foto_' . $jenis . '_mirip_sebelumnya'};
+                            $lat = $p->{'latitude_' . $jenis};
+                            $lng = $p->{'longitude_' . $jenis};
+                            $jam = $row['jam_' . $jenis];
+                            $sisi = $row['sisi'][$jenis];
+                            $judulFoto = $jenis === 'masuk' ? 'Foto Presensi Masuk' : 'Foto Presensi Pulang';
+                        @endphp
+                        <tr>
+                            {{-- Menampilkan No, Tanggal (dd/mm/yy), dan Shift (nama + jam shift) hanya pada baris pertama dengan rowspan=2. --}}
+                            @if($loop->first)
+                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center text-on-surface-variant">{{ $riwayatData->firstItem() + $loop->parent->index }}</td>
+                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center whitespace-nowrap">{{ $row['tanggal']->format('d/m/y') }}</td>
+                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">
+                                    <p>{{ $row['shift_label'] }}</p>
+                                    @if($row['shift_jam'])
+                                        <p class="whitespace-nowrap">{{ $row['shift_jam'] }}</p>
                                     @endif
-                                </div>
-                                <div x-data="{ previewFoto: false }">
-                                    <button type="button" @click="previewFoto = true" title="Lihat foto ukuran penuh" class="block">
-                                        <img src="{{ route('presensi.foto', [$p, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-14 h-14 object-cover rounded-lg border border-outline-variant/30 hover:opacity-90 transition-opacity">
-                                    </button>
-                                    <div x-show="previewFoto" x-cloak @keydown.escape.window="previewFoto = false" @click.self="previewFoto = false"
-                                        class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                                        <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
-                                            <div class="flex items-center justify-between gap-4 mb-3">
-                                                <p class="text-body-md font-semibold">Foto Presensi Masuk - {{ $row['tanggal']->translatedFormat('d M Y') }}</p>
-                                                <button type="button" @click="previewFoto = false" title="Tutup"
-                                                    class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
-                                                    <span class="material-symbols-outlined">close</span>
-                                                </button>
+                                </td>
+                            @endif
+                            {{-- Menampilkan jenis presensi beserta jam tercatatnya. --}}
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">
+                                <p class="font-semibold uppercase">{{ $jenis }}</p>
+                                <p class="text-caption text-on-surface-variant">{{ $jam?->format('H:i') ?? '-' }}</p>
+                            </td>
+                            {{-- Menampilkan foto presensi beserta pratinjau ukuran penuh (tanpa badge; badge ada di kolom Sumber Foto). --}}
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">
+                                @if($adaFoto)
+                                    <div x-data="{ previewFoto: false }" class="flex justify-center">
+                                        <button type="button" @click="previewFoto = true" title="Lihat foto ukuran penuh" class="block">
+                                            <img src="{{ route('presensi.foto', [$p, $jenis]) }}" alt="{{ $judulFoto }}" class="w-14 h-14 object-cover rounded-lg border border-outline-variant/30 hover:opacity-90 transition-opacity">
+                                        </button>
+                                        <div x-show="previewFoto" x-cloak @keydown.escape.window="previewFoto = false" @click.self="previewFoto = false"
+                                            class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+                                            <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative text-left">
+                                                <div class="flex items-center justify-between gap-4 mb-3">
+                                                    <p class="text-body-md font-semibold">{{ $judulFoto }} - {{ $row['tanggal']->translatedFormat('d M Y') }}</p>
+                                                    <button type="button" @click="previewFoto = false" title="Tutup"
+                                                        class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
+                                                        <span class="material-symbols-outlined">close</span>
+                                                    </button>
+                                                </div>
+                                                <img src="{{ route('presensi.foto', [$p, $jenis]) }}" alt="{{ $judulFoto }}" class="w-full h-auto rounded-xl">
                                             </div>
-                                            <img src="{{ route('presensi.foto', [$p, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-full h-auto rounded-xl">
                                         </div>
                                     </div>
-                                </div>
-                            @else
-                                <div class="w-14 h-14 rounded-lg bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
-                                    <span class="material-symbols-outlined text-lg">image</span>
-                                </div>
-                            @endif
-                        </td>
-                        {{-- Menampilkan sumber foto presensi masuk (Kamera/Galeri) pada kolom tersendiri di kanan foto masuk. --}}
-                        <td class="py-3 px-4 align-top">{{ $p->foto_masuk ? $row['sumber_foto_masuk'] : '-' }}</td>
-                        {{-- Menampilkan lokasi presensi masuk (Latitude, Longitude) secara terpisah dari foto. --}}
-                        <td class="py-3 px-4 align-top">
-                            @if($p->latitude_masuk && $p->longitude_masuk)
-                                <div class="w-36 h-20 rounded-lg overflow-hidden border border-outline-variant/30">
-                                    <iframe src="https://www.google.com/maps?q={{ $p->latitude_masuk }},{{ $p->longitude_masuk }}&z=17&output=embed"
-                                        width="100%" height="100%" style="border:0;" loading="lazy"
-                                        referrerpolicy="no-referrer-when-downgrade" title="Peta lokasi presensi masuk"></iframe>
-                                </div>
-                                <p class="text-caption text-on-surface-variant/70 mt-1">Lat: {{ $p->latitude_masuk }}, Long: {{ $p->longitude_masuk }}</p>
-                            @else
-                                <p class="text-caption text-on-surface-variant/70">Lokasi tidak tercatat</p>
-                            @endif
-                        </td>
-                        <td class="py-3 px-4 align-top">{{ $row['jam_pulang']?->format('H:i') ?? '-' }}</td>
-                        {{-- Menampilkan status presensi keluar (pulang) dengan pola yang sama seperti status presensi masuk di atas. --}}
-                        <td class="py-3 px-4 align-top">
-                            @if($p->foto_pulang)
-                                <div class="flex flex-wrap items-center gap-1 mb-1.5">
-                                    @if($p->foto_pulang_mirip_sebelumnya)
-                                        <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
-                                            <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
-                                        </span>
-                                    @endif
-                                </div>
-                                <div x-data="{ previewFoto: false }">
-                                    <button type="button" @click="previewFoto = true" title="Lihat foto ukuran penuh" class="block">
-                                        <img src="{{ route('presensi.foto', [$p, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-14 h-14 object-cover rounded-lg border border-outline-variant/30 hover:opacity-90 transition-opacity">
-                                    </button>
-                                    <div x-show="previewFoto" x-cloak @keydown.escape.window="previewFoto = false" @click.self="previewFoto = false"
-                                        class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                                        <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
-                                            <div class="flex items-center justify-between gap-4 mb-3">
-                                                <p class="text-body-md font-semibold">Foto Presensi Pulang - {{ $row['tanggal']->translatedFormat('d M Y') }}</p>
-                                                <button type="button" @click="previewFoto = false" title="Tutup"
-                                                    class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
-                                                    <span class="material-symbols-outlined">close</span>
-                                                </button>
-                                            </div>
-                                            <img src="{{ route('presensi.foto', [$p, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-full h-auto rounded-xl">
-                                        </div>
+                                @else
+                                    <div class="w-14 h-14 mx-auto rounded-lg bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
+                                        <span class="material-symbols-outlined text-lg">image</span>
                                     </div>
-                                </div>
-                            @else
-                                <div class="w-14 h-14 rounded-lg bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
-                                    <span class="material-symbols-outlined text-lg">image</span>
-                                </div>
-                            @endif
-                        </td>
-                        {{-- Menampilkan sumber foto presensi keluar (Kamera/Galeri) pada kolom tersendiri di kanan foto pulang. --}}
-                        <td class="py-3 px-4 align-top">{{ $p->foto_pulang ? $row['sumber_foto_pulang'] : '-' }}</td>
-                        {{-- Menampilkan lokasi presensi keluar (Latitude, Longitude) secara terpisah dari foto. --}}
-                        <td class="py-3 px-4 align-top">
-                            @if($p->latitude_pulang && $p->longitude_pulang)
-                                <div class="w-36 h-20 rounded-lg overflow-hidden border border-outline-variant/30">
-                                    <iframe src="https://www.google.com/maps?q={{ $p->latitude_pulang }},{{ $p->longitude_pulang }}&z=17&output=embed"
-                                        width="100%" height="100%" style="border:0;" loading="lazy"
-                                        referrerpolicy="no-referrer-when-downgrade" title="Peta lokasi presensi pulang"></iframe>
-                                </div>
-                                <p class="text-caption text-on-surface-variant/70 mt-1">Lat: {{ $p->latitude_pulang }}, Long: {{ $p->longitude_pulang }}</p>
-                            @else
-                                <p class="text-caption text-on-surface-variant/70">Lokasi tidak tercatat</p>
-                            @endif
-                        </td>
-                        <td class="py-3 px-4 align-top">
-                            {{-- Status presensi final dihitung dengan rumus yang sama dengan kalender Rekap Presensi Bulanan (LaporanController::kodeHari()), agar selalu konsisten. --}}
-                            <span class="inline-flex items-center px-2.5 py-1 rounded-full text-caption font-semibold {{ $row['status_kelas'] }}">{{ $row['status_label'] }}</span>
-                        </td>
-                    </tr>
+                                @endif
+                            </td>
+                            {{-- Menampilkan sumber foto (Kamera/Galeri) beserta peringatan pHash "Mirip Foto Lama" di bawahnya. --}}
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">
+                                @if($adaFoto)
+                                    <div class="flex flex-col items-center gap-1.5">
+                                        @if($sumberFoto === 'galeri')
+                                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
+                                                <span class="material-symbols-outlined text-[14px]">image</span> Dari Galeri
+                                            </span>
+                                        @elseif($sumberFoto === 'kamera')
+                                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-success bg-success/10 px-2 py-0.5 rounded-full">
+                                                <span class="material-symbols-outlined text-[14px]">photo_camera</span> Dari Kamera
+                                            </span>
+                                        @else
+                                            <span class="text-on-surface-variant">-</span>
+                                        @endif
+                                        @if($miripFoto)
+                                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
+                                                <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
+                                            </span>
+                                        @endif
+                                    </div>
+                                @else
+                                    <span class="text-on-surface-variant">-</span>
+                                @endif
+                            </td>
+                            {{-- Menampilkan lokasi: peta (Streetmaps) beserta Lat dan Long pada dua baris. --}}
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">
+                                @if($lat && $lng)
+                                    <p class="text-caption font-semibold mb-1">Streetmaps</p>
+                                    <div class="w-36 h-20 mx-auto rounded-lg overflow-hidden border border-outline-variant/30">
+                                        <iframe src="https://www.google.com/maps?q={{ $lat }},{{ $lng }}&z=17&output=embed"
+                                            width="100%" height="100%" style="border:0;" loading="lazy"
+                                            referrerpolicy="no-referrer-when-downgrade" title="Peta lokasi presensi {{ $jenis }}"></iframe>
+                                    </div>
+                                    <p class="text-caption text-on-surface-variant/70 mt-1">Lat: {{ $lat }}</p>
+                                    <p class="text-caption text-on-surface-variant/70">Long: {{ $lng }}</p>
+                                @else
+                                    <p class="text-caption text-on-surface-variant/70">Lokasi tidak tercatat</p>
+                                @endif
+                            </td>
+                            {{-- Menampilkan status presensi final untuk sisi ini (dihitung dari kodeHari() yang sama dengan kalender Rekap Bulanan). --}}
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">
+                                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-caption font-semibold {{ $sisi['kelas'] }}">{{ $sisi['label'] }}</span>
+                            </td>
+                            {{-- Menampilkan keterangan final presensi untuk sisi ini. --}}
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">{{ $sisi['keterangan'] }}</td>
+                        </tr>
+                    @endforeach
                 {{-- Menampilkan tampilan khusus ketika data riwayat presensi tidak tersedia. --}}
                 @empty
-                    <tr><td colspan="12"><x-empty-state icon="event_busy" title="Tidak ada riwayat presensi" /></td></tr>
+                    <tr><td colspan="9"><x-empty-state icon="event_busy" title="Tidak ada riwayat presensi" /></td></tr>
                 @endforelse
             </tbody>
         </table>
