@@ -6,6 +6,7 @@ use App\Models\HariLibur;
 use App\Models\Izin;
 use App\Models\Karyawan;
 use App\Models\Presensi;
+use App\Models\Shift;
 use App\Services\PresensiService;
 use App\Support\LiburMendadak;
 use App\Support\SearchTerm;
@@ -181,8 +182,7 @@ class LaporanController extends Controller
         [$sortLembur, $dirLembur] = $this->sortLemburDipilih($request);
         $lemburSemua = $this->urutkanLemburData($this->rekapLemburKaryawan($karyawan, $tahun, $bulan), $sortLembur, $dirLembur);
 
-        [$sortRiwayat, $dirRiwayat] = $this->sortRiwayatDipilih($request);
-        $riwayatSemua = $this->urutkanRiwayatData($this->rekapRiwayatKaryawan($karyawan, $tahun, $bulan), $sortRiwayat, $dirRiwayat);
+        $riwayatSemua = $this->riwayatTerurut($karyawan, $tahun, $bulan, $request);
 
         return view('laporan.rekap-presensi-detail', [
             'karyawan' => $karyawan,
@@ -211,7 +211,9 @@ class LaporanController extends Controller
         return view('laporan.rekap-presensi-detail-print', [
             'karyawan' => $karyawan,
             'bulanData' => $this->hitungBulanKaryawan($karyawan, $tahun, $bulan, $tahunTersedia),
-            'riwayatData' => $this->rekapRiwayatKaryawan($karyawan, $tahun, $bulan),
+            // Data Riwayat Presensi untuk PDF memakai pipeline pengurutan yang SAMA dengan tabel di halaman web
+            // (default terlama -> terbaru), sehingga isi dan nomor urut keduanya selalu sama.
+            'riwayatData' => $this->riwayatTerurut($karyawan, $tahun, $bulan, $request),
             'lemburData' => $this->rekapLemburKaryawan($karyawan, $tahun, $bulan),
             'tahun' => $tahun,
             'jenisRekap' => $jenisRekap,
@@ -307,12 +309,14 @@ class LaporanController extends Controller
         if (in_array('lembur', $jenisTerpilih, true)) {
             $sheetLembur = $sheetDibuat === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
             $sheetLembur->setTitle('Rekap Lembur');
-            $sheetLembur->fromArray(['No', 'Tanggal', 'Shift', 'Mulai Lembur', 'Selesai Lembur', 'Total Lembur', 'Alasan Lembur'], null, 'A1');
+            $sheetLembur->fromArray(['No', 'Tanggal', 'Jam Masuk', 'Jam Pulang', 'Shift', 'Mulai Lembur', 'Selesai Lembur', 'Total Lembur', 'Alasan Lembur'], null, 'A1');
             $baris = 2;
             foreach ($lemburData as $i => $row) {
                 $sheetLembur->fromArray([
                     $i + 1,
                     $row['tanggal']->translatedFormat('d M Y'),
+                    $row['jam_masuk']?->format('H:i') ?? '-',
+                    $row['jam_pulang']?->format('H:i') ?? '-',
                     self::amankanSel($row['shift']),
                     $row['mulai_lembur'] ?? '-',
                     $row['selesai_lembur'] ?? '-',
@@ -321,7 +325,7 @@ class LaporanController extends Controller
                 ], null, "A{$baris}");
                 $baris++;
             }
-            $sheetLembur->getStyle('A1:G1')->getFont()->setBold(true);
+            $sheetLembur->getStyle('A1:I1')->getFont()->setBold(true);
             $sheetDibuat++;
         }
 
@@ -373,9 +377,22 @@ class LaporanController extends Controller
                 // Mendadak" (lihat App\Support\LiburMendadak) tanpa perlu query berulang per baris presensi.
                 $izinPenuhDisetujui = LiburMendadak::izinPenuhDisetujuiUntuk($k);
                 $daftarLiburK = $this->daftarLibur($k);
+                $tanggalIzinJam = $this->presensiService->tanggalIzinJamDisetujui($k);
 
                 // Menghitung jumlah presensi per status efektif untuk karyawan ini, agar konsisten dengan Riwayat Presensi dan Rekap Detail.
                 foreach ($k->presensi as $p) {
+                    // Baris "jaga-jaga" Izin/Sakit berdurasi "Jam" TIDAK dihitung sebagai Izin/Sakit sehari penuh:
+                    // dihitung mengikuti status presensi final (Tidak Presensi bila tidak presensi masuk sampai
+                    // shift berakhir; tidak dihitung apa pun selama presensi belum berjalan/masih berjalan).
+                    if ($this->presensiService->barisJagaJagaIzinJam($p, $tanggalIzinJam)) {
+                        $bukanLibur = $p->jam_pulang !== null || ! $this->cariLibur($p->tanggal, $daftarLiburK);
+                        if ($bukanLibur && $this->presensiService->statusFinalBarisJagaJaga($p, $k) === 'Alpha') {
+                            $jumlah['jumlah_alpha']++;
+                        }
+
+                        continue;
+                    }
+
                     $statusEfektif = $this->presensiService->statusTampilan($p)['status'];
 
                     // Menangani kondisi "Libur Mendadak": Izin/Sakit/Cuti sehari penuh yang sudah disetujui,
@@ -496,7 +513,7 @@ class LaporanController extends Controller
     }
 
     // Menentukan daftar kolom yang diizinkan untuk pengurutan tabel Rekap Lembur, beserta arah default menaik.
-    private const SORT_LEMBUR_VALID = ['tanggal', 'shift', 'mulai_lembur', 'selesai_lembur', 'total_jam_lembur', 'alasan_lembur'];
+    private const SORT_LEMBUR_VALID = ['tanggal', 'jam_masuk', 'jam_pulang', 'shift', 'mulai_lembur', 'selesai_lembur', 'total_jam_lembur', 'alasan_lembur'];
 
     // Menentukan daftar kolom yang diizinkan untuk pengurutan tabel Riwayat Presensi, beserta arah default menaik.
     private const SORT_RIWAYAT_VALID = ['tanggal', 'shift', 'jam_masuk', 'jam_pulang', 'status'];
@@ -536,6 +553,14 @@ class LaporanController extends Controller
         return $berisi->values()->concat($kosong)->values();
     }
 
+    // Menyusun data Riwayat Presensi satu karyawan yang sudah terurut sesuai pilihan pengurutan pada request (default: tanggal terlama -> terbaru). Dipakai bersama oleh tampilan web dan PDF agar isi serta nomor urut kedua tabel selalu identik.
+    private function riwayatTerurut(Karyawan $karyawan, ?int $tahun, ?int $bulan, Request $request): Collection
+    {
+        [$sortRiwayat, $dirRiwayat] = $this->sortRiwayatDipilih($request);
+
+        return $this->urutkanRiwayatData($this->rekapRiwayatKaryawan($karyawan, $tahun, $bulan), $sortRiwayat, $dirRiwayat);
+    }
+
     // Menentukan kolom dan arah pengurutan tabel Riwayat Presensi dari parameter query terpisah (sort_riwayat/dir_riwayat), agar tidak saling menimpa dengan filter Jenis Rekap/Bulan/Tahun maupun pengurutan tabel Rekap Lembur.
     private function sortRiwayatDipilih(Request $request): array
     {
@@ -550,6 +575,9 @@ class LaporanController extends Controller
     // Mengurutkan ulang data Riwayat Presensi berdasarkan kolom yang dipilih, dengan baris tanpa nilai pada kolom tsb selalu ditempatkan di akhir apa pun arah pengurutannya.
     private function urutkanRiwayatData(Collection $data, string $sort, string $dir): Collection
     {
+        // Mengurutkan awal berdasarkan id_presensi (menaik) agar baris dengan nilai pembanding sama (mis. tanggal sama) selalu berurutan konsisten.
+        $data = $data->sortBy(fn (array $r) => $r['presensi']->id_presensi)->values();
+
         $ambilNilai = match ($sort) {
             'shift' => fn (array $r) => mb_strtolower($r['shift_label']),
             'jam_masuk' => fn (array $r) => $r['jam_masuk']?->timestamp,
@@ -563,6 +591,16 @@ class LaporanController extends Controller
         $berisi = $dir === 'desc' ? $berisi->sortByDesc($ambilNilai) : $berisi->sortBy($ambilNilai);
 
         return $berisi->values()->concat($kosong)->values();
+    }
+
+    // Menyusun label shift dengan format "nama shift (jam masuk-jam pulang)", atau "-" bila shift tidak tersedia.
+    private function labelShiftDenganJam(?Shift $shift): string
+    {
+        if (! $shift) {
+            return '-';
+        }
+
+        return $shift->nama_shift . ' (' . Carbon::parse($shift->jam_masuk)->format('H:i') . '-' . Carbon::parse($shift->jam_pulang)->format('H:i') . ')';
     }
 
     // Menghitung data Rekap Lembur satu karyawan: setiap baris berasal dari pengajuan Lembur yang sudah Disetujui, dipasangkan dengan data Presensi pada tanggal yang sama untuk menghitung total jam kerja dan total jam lembur.
@@ -604,7 +642,9 @@ class LaporanController extends Controller
 
             return [
                 'tanggal' => $l->tanggal_mulai,
-                'shift' => $l->shift->nama_shift ?? optional($presensi?->shift)->nama_shift ?? '-',
+                // Menampilkan shift dengan format "nama shift (jam masuk-jam pulang shift)", memakai shift pada pengajuan lembur
+                // dan fallback ke shift pada presensi tanggal tsb.
+                'shift' => $this->labelShiftDenganJam($l->shift ?? $presensi?->shift),
                 'jam_masuk' => $presensi?->jam_masuk,
                 'jam_pulang' => $presensi?->jam_pulang,
                 'total_jam_kerja' => $this->formatDurasiJam($presensi?->jam_masuk, $presensi?->jam_pulang),
@@ -641,6 +681,7 @@ class LaporanController extends Controller
     {
         $daftarLibur = $this->daftarLibur($karyawan);
         $izinPenuhDisetujui = LiburMendadak::izinPenuhDisetujuiUntuk($karyawan);
+        $tanggalIzinJam = $this->presensiService->tanggalIzinJamDisetujui($karyawan);
 
         $presensi = Presensi::with('shift')
             ->where('id_karyawan', $karyawan->id_karyawan)
@@ -650,8 +691,25 @@ class LaporanController extends Controller
             ->orderByDesc('id_presensi')
             ->get();
 
-        return $presensi->map(function (Presensi $p) use ($karyawan, $daftarLibur, $izinPenuhDisetujui) {
-            $kodeInfo = $this->kodeHari($p, $karyawan, $p->tanggal, $daftarLibur, $izinPenuhDisetujui);
+        // Mengambil pengajuan Izin/Sakit/Cuti sehari penuh yang sudah Disetujui, dipakai untuk menampilkan baris
+        // "Pengajuan" (bukti dan alasan) pada tanggal-tanggal yang berstatus Izin/Sakit/Cuti.
+        $pengajuanHari = Izin::where('id_karyawan', $karyawan->id_karyawan)
+            ->whereIn('jenis', ['Izin', 'Sakit', 'Cuti'])
+            ->where('durasi', 'Hari')
+            ->where('status', 'Disetujui')
+            ->get();
+        $jenisPengajuanPerKode = ['I' => 'Izin', 'S' => 'Sakit', 'C' => 'Cuti'];
+
+        return $presensi->map(function (Presensi $p) use ($karyawan, $daftarLibur, $izinPenuhDisetujui, $tanggalIzinJam, $pengajuanHari, $jenisPengajuanPerKode) {
+            $kodeInfo = $this->kodeHari($p, $karyawan, $p->tanggal, $daftarLibur, $izinPenuhDisetujui, $tanggalIzinJam);
+
+            // Menentukan apakah baris ini ditampilkan sebagai "Pengajuan" (Izin/Sakit/Cuti sehari penuh) alih-alih
+            // sepasang baris Presensi Masuk/Pulang, beserta pengajuan yang melatarinya (untuk bukti dan alasan).
+            $jenisPengajuan = $jenisPengajuanPerKode[$kodeInfo['kode'] ?? ''] ?? null;
+            $izinTerkait = $jenisPengajuan
+                ? $pengajuanHari->first(fn (Izin $i) => $i->jenis === $jenisPengajuan
+                    && $p->tanggal->betweenIncluded($i->tanggal_mulai->copy()->startOfDay(), $i->tanggal_selesai->copy()->endOfDay()))
+                : null;
             $shift = $p->shift ?? $karyawan->shift;
             $statusLabel = $kodeInfo['tooltip'] ?? self::labelKode($kodeInfo['kode']);
 
@@ -674,7 +732,15 @@ class LaporanController extends Controller
                 'status_kode' => $kodeInfo['kode'],
                 'status_label' => $statusLabel,
                 'status_kelas' => $kodeInfo['kelas'],
-                'keterangan' => $p->keterangan ?: $this->keteranganRingkasRiwayat($kodeInfo, $p),
+                'status_bg' => $kodeInfo['bg'] ?? null,
+                'status_text' => $kodeInfo['text'] ?? null,
+                'keterangan' => $jenisPengajuan && $izinTerkait?->alasan
+                    ? $izinTerkait->alasan
+                    : ($p->keterangan ?: $this->keteranganRingkasRiwayat($kodeInfo, $p)),
+                'tipe' => $jenisPengajuan ? 'pengajuan' : 'presensi',
+                'jenis_pengajuan' => $jenisPengajuan,
+                'bukti' => $izinTerkait?->daftarBukti() ?? [],
+                'izin' => $izinTerkait,
                 // Nama shift dan jam shift dipisah agar tabel Riwayat Presensi (web & PDF) bisa menampilkannya
                 // dua baris: "nama shift" lalu "(jam shift)" sesuai format tabel yang diminta.
                 'shift_jam' => $shift ? '(' . Carbon::parse($shift->jam_masuk)->format('H:i') . '-' . Carbon::parse($shift->jam_pulang)->format('H:i') . ')' : '',
@@ -771,6 +837,7 @@ class LaporanController extends Controller
         // Mengambil pengajuan Izin/Sakit/Cuti sehari penuh yang disetujui milik karyawan ini SEKALI di luar
         // perulangan tanggal, dipakai kodeHari() untuk mendeteksi kondisi "Libur Mendadak" tanpa query berulang.
         $izinPenuhDisetujui = LiburMendadak::izinPenuhDisetujuiUntuk($karyawan);
+        $tanggalIzinJam = $this->presensiService->tanggalIzinJamDisetujui($karyawan);
         $tampilkanTahunDiLabel = count($daftarTahun) > 1;
         $blok = [];
 
@@ -794,7 +861,7 @@ class LaporanController extends Controller
                         continue;
                     }
                     $tanggal = Carbon::create($t, $b, $d);
-                    $hari[$d] = $this->kodeHari($presensiBulan->get($d), $karyawan, $tanggal, $daftarLibur, $izinPenuhDisetujui);
+                    $hari[$d] = $this->kodeHari($presensiBulan->get($d), $karyawan, $tanggal, $daftarLibur, $izinPenuhDisetujui, $tanggalIzinJam);
                 }
 
                 $label = self::NAMA_BULAN_PANJANG[$b] . ($tampilkanTahunDiLabel ? ' ' . $t : '');
@@ -823,8 +890,27 @@ class LaporanController extends Controller
     }
 
     // Menentukan kode dan warna satu sel kalender (satu karyawan, satu tanggal): Izin/Sakit/Cuti diprioritaskan, data presensi nyata selalu diutamakan atas Hari Libur, dan sisanya ditentukan berdasarkan kelengkapan presensi masuk/pulang serta status keterlambatan.
-    private function kodeHari(?Presensi $p, Karyawan $k, Carbon $tanggal, Collection $daftarLibur, Collection $izinPenuhDisetujui): array
+    private function kodeHari(?Presensi $p, Karyawan $k, Carbon $tanggal, Collection $daftarLibur, Collection $izinPenuhDisetujui, array $tanggalIzinJam = []): array
     {
+        // Menangani baris "jaga-jaga" Izin/Sakit berdurasi "Jam" (Sebagian Hari): ini BUKAN Izin/Sakit sehari penuh,
+        // sehingga rekap mengikuti status presensi final karyawan - Tidak Presensi (A) bila tidak presensi masuk
+        // sampai shift berakhir, Libur bila bertepatan dengan Hari Libur, atau kosong selama presensi belum
+        // berjalan / masih berjalan sesuai shift. Karyawan yang sudah presensi masuk tidak lagi berstatus
+        // Izin/Sakit (status berubah jadi Hadir/Terlambat) sehingga otomatis mengikuti cabang di bawah.
+        if ($p && $this->presensiService->barisJagaJagaIzinJam($p, $tanggalIzinJam)) {
+            if ($p->jam_pulang === null && ($libur = $this->cariLibur($tanggal, $daftarLibur))) {
+                return ['kode' => null, ...self::WARNA['Libur'], 'tooltip' => "Libur {$libur->jenis_libur}"];
+            }
+
+            if ($this->presensiService->statusFinalBarisJagaJaga($p, $k) === 'Alpha') {
+                return $p->jam_pulang !== null
+                    ? ['kode' => 'TM', ...self::WARNA['TidakMasuk']]
+                    : ['kode' => 'A', ...self::WARNA['Alpha']];
+            }
+
+            return ['kode' => '-', ...self::WARNA['Kosong']];
+        }
+
         // Menangani kondisi ketika baris presensi berstatus Izin/Sakit/Cuti, kode dan warna mengikuti status tsb -
         // KECUALI apabila tanggal ini termasuk pengajuan Izin/Sakit/Cuti sehari penuh yang sudah Disetujui namun
         // kini bertepatan dengan Hari Libur yang ditambahkan SETELAH pengajuan tsb disetujui ("Libur Mendadak"):

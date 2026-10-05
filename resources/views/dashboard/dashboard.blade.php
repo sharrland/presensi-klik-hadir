@@ -178,8 +178,9 @@
                             $jamPulangShift = $p->shift->jam_pulang ?? null;
                             $masukAwal = $p->jam_masuk && $jamMasukShift
                                 && $p->jam_masuk->format('H:i:s') < \Illuminate\Support\Carbon::parse($jamMasukShift)->format('H:i:s');
-                            $pulangAwal = $p->jam_pulang && $jamPulangShift
-                                && $p->jam_pulang->format('H:i:s') < \Illuminate\Support\Carbon::parse($jamPulangShift)->format('H:i:s');
+                            // Jam pulang ditandai (Awal) bila lebih awal dari jam pulang shift ATAU dari jam selesai
+                            // lembur yang sudah disetujui (dihitung di DashboardController).
+                            $pulangAwal = (bool) ($p->pulang_awal ?? false);
                         @endphp
                         <tr class="hover:bg-surface-container-low/30">
                             <td class="py-3 px-5 text-on-surface-variant">{{ $detail->firstItem() + $loop->index }}</td>

@@ -33,7 +33,6 @@
                     <option value="1" @selected($pengaturan->gunakan_foto_selfie)>Ya</option>
                     <option value="0" @selected(!$pengaturan->gunakan_foto_selfie)>Tidak</option>
                 </select>
-                <p class="text-caption text-on-surface-variant mt-1.5">Jika Tidak, presensi cukup dengan klik tombol tanpa foto selfi</p>
             </div>
 
             {{-- Menyediakan pilihan mewajibkan presensi dilakukan di dalam radius lokasi tertentu. --}}
@@ -43,7 +42,6 @@
                     <option value="1" @selected($pengaturan->gunakan_radius_lokasi)>Ya</option>
                     <option value="0" @selected(!$pengaturan->gunakan_radius_lokasi)>Tidak</option>
                 </select>
-                <p class="text-caption text-on-surface-variant mt-1.5">Jika Ya, maka presensi harus dilakukan didalam radius yang telah ditetapkan</p>
             </div>
 
             {{-- Menyediakan input nilai dan satuan jarak radius, ditampilkan hanya ketika radius lokasi diaktifkan. --}}
@@ -57,7 +55,7 @@
                         <option value="Kilometer" @selected($pengaturan->radius_satuan === 'Kilometer')>Kilometer</option>
                     </select>
                 </div>
-                <p class="text-caption text-on-surface-variant mt-1.5">Jarak maksimal lokasi presensi dari titik yang ditentukan dibawah. Isi 0 jika presensi harus dilakukan tepat di tempat kerja.</p>
+                <p class="text-caption text-on-surface-variant mt-1.5">Jarak maksimal presensi dari titik lokasi</p>
             </div>
         </div>
 
@@ -96,7 +94,7 @@
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8 mt-6"
     x-data='izinGaleriPanel(@json($karyawanList, JSON_HEX_APOS | JSON_HEX_AMP), @json($izinAktif, JSON_HEX_APOS | JSON_HEX_AMP), "{{ csrf_token() }}", "{{ route('setting.izinGaleri') }}")'>
     <p class="font-bold text-lg">Izin Akses Galeri</p>
-    <p class="text-caption text-on-surface-variant mb-4">Izinkan karyawan mengunggah foto presensi dari galeri (mis. kamera HP rusak). Izin berlaku sementara dan otomatis berakhir pada tanggal yang tertera.</p>
+    <p class="text-caption text-on-surface-variant mb-4">Izinkan penggunaan foto galeri saat presensi untuk sementara waktu.</p>
 
     {{-- Form pemberian izin baru --}}
     <div class="grid grid-cols-1 md:grid-cols-[1fr_auto_auto] gap-3 items-end p-4 rounded-lg border border-outline-variant/40 bg-surface-container-low/40">
@@ -128,7 +126,7 @@
             <span x-show="loading" x-cloak>Memproses...</span>
         </button>
     </div>
-    <p class="text-caption text-on-surface-variant mt-2">Durasi dihitung termasuk hari ini (1 hari = hanya hari ini), maksimal 30 hari. Memberi izin ke karyawan yang sudah punya izin akan memperbarui masa berlakunya.</p>
+    <p class="text-caption text-on-surface-variant mt-2">Durasi izin termasuk hari ini, maksimal 30 hari. Izin yang diberikan kembali akan memperbarui masa berlaku.</p>
 
     {{-- Daftar izin yang sedang berlaku (dibaca dari database, tetap tampil setelah halaman di-refresh) --}}
     <div class="mt-6">

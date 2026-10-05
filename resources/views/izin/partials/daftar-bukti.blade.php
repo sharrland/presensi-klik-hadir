@@ -1,0 +1,54 @@
+{{-- Menampilkan daftar bukti (foto) sebuah pengajuan Izin/Sakit/Cuti (maksimal 3 gambar): setiap bukti punya tombol
+     pratinjau (modal ukuran penuh) dan tombol unduh dengan nama file asli. Dipakai oleh izin-detail.blade.php dan
+     presensi/riwayat-detail.blade.php. Variabel yang dibutuhkan: $izin (model App\Models\Izin, boleh null).
+     Bukti lama non-gambar (mis. PDF dari sebelum fitur ini) tidak punya pratinjau, hanya tautan buka di tab baru. --}}
+@php
+    $daftarBukti = isset($izin) && $izin ? $izin->daftarBukti() : [];
+@endphp
+
+@if(count($daftarBukti) === 0)
+    <p class="text-body-md text-on-surface-variant">Tidak ada bukti</p>
+@else
+    <div x-data="{ pratinjau: null }" @keydown.escape.window="pratinjau = null" class="space-y-2">
+        @foreach($daftarBukti as $i => $bukti)
+            <div class="flex items-center gap-2">
+                <span class="material-symbols-outlined text-lg shrink-0 text-on-surface-variant">{{ $bukti['gambar'] ? 'image' : 'description' }}</span>
+                @if($bukti['gambar'])
+                    {{-- Membuka pratinjau gambar ukuran penuh dalam modal. --}}
+                    <button type="button" @click="pratinjau = {{ $i }}" title="Lihat bukti: {{ $bukti['nama'] }}"
+                        class="flex-1 min-w-0 truncate text-left text-body-md font-semibold text-primary hover:underline">{{ $bukti['nama'] }}</button>
+                @else
+                    <a href="{{ route('izin.bukti', [$izin, $i]) }}" target="_blank" rel="noopener" title="Buka bukti: {{ $bukti['nama'] }}"
+                        class="flex-1 min-w-0 truncate text-body-md font-semibold text-primary hover:underline">{{ $bukti['nama'] }}</a>
+                @endif
+                {{-- Mengunduh bukti dengan nama file asli yang dilampirkan karyawan. --}}
+                <a href="{{ route('izin.bukti.unduh', [$izin, $i]) }}" title="Unduh bukti"
+                    class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant hover:bg-surface-container-low transition-all">
+                    <span class="material-symbols-outlined text-lg">download</span>
+                </a>
+            </div>
+        @endforeach
+
+        {{-- Menampilkan modal pratinjau gambar bukti ukuran penuh; ditutup lewat tombol x, klik area gelap, atau tombol Esc. --}}
+        @foreach($daftarBukti as $i => $bukti)
+            @if($bukti['gambar'])
+                <div x-show="pratinjau === {{ $i }}" x-cloak @click.self="pratinjau = null"
+                    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+                    <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
+                        <div class="flex items-center justify-between gap-4 mb-3">
+                            <p class="text-body-md font-semibold truncate">{{ $bukti['nama'] }}</p>
+                            <button type="button" @click="pratinjau = null" title="Tutup"
+                                class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
+                                <span class="material-symbols-outlined">close</span>
+                            </button>
+                        </div>
+                        {{-- Memuat gambar hanya saat modal pertama kali dibuka agar halaman detail tidak memuat semua bukti sekaligus. --}}
+                        <template x-if="pratinjau === {{ $i }}">
+                            <img src="{{ route('izin.bukti', [$izin, $i]) }}" alt="Bukti {{ $bukti['nama'] }}" class="w-full h-auto rounded-xl">
+                        </template>
+                    </div>
+                </div>
+            @endif
+        @endforeach
+    </div>
+@endif

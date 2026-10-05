@@ -13,7 +13,11 @@
             '{{ old('tanggal_mulai', $item->tanggal_mulai->toDateString()) }}',
             '{{ old('tanggal_selesai', $item->tanggal_selesai->toDateString()) }}',
             '{{ old('jenis', $item->jenis) }}',
-            '{{ old('durasi', $item->durasi) }}'
+            '{{ old('durasi', $item->durasi) }}',
+            {{ count($item->daftarBukti()) }},
+            {{ Js::from(array_map('intval', (array) old('hapus_bukti', []))) }},
+            {{ \App\Models\Izin::batasUnggahBukti()['per_file'] }},
+            {{ \App\Models\Izin::batasUnggahBukti()['total'] }}
         )">
         @csrf @method('PUT')
         <div class="space-y-5">
@@ -80,60 +84,66 @@
                 </div>
             </div>
 
-            {{-- Menyediakan input unggah bukti pendukung, beserta tautan bukti yang sudah ada. Susunannya disamakan dengan form
-                 Tambah Ajuan: tombol "Choose File" di kiri, nama file (bukti lama atau file baru yang dipilih) di sebelah
-                 kanan tombol tsb, dan tombol hapus (x) di pojok kanan form input bukti — semua SEJAJAR dalam satu baris di
-                 dalam satu kotak form bukti yang sama. Tombol "x" ini tampil baik saat masih ada bukti lama (untuk menghapus
-                 bukti lama tsb) maupun saat sudah dipilih file baru (untuk membatalkan pilihan file baru). Tombol dibuat
-                 kustom (bukan mengandalkan gaya default browser pada input file) supaya tampilannya konsisten sejajar
-                 di semua browser. --}}
+            {{-- Menyediakan input unggah bukti pendukung (hanya gambar JPG/PNG, total maksimal 3 gambar). Tombol "Tambah Gambar"
+                 berada di ATAS, sedangkan semua gambar (bukti lama yang sudah tersimpan maupun gambar baru yang dipilih)
+                 ditampilkan di BAWAH tombol. Tombol x pada bukti lama langsung menghilangkan gambar dari daftar dan baru
+                 dihapus permanen saat "Simpan Perubahan"; tombol x pada gambar baru membatalkan gambar tsb. Gambar baru
+                 ditambahkan ke bukti lama yang dipertahankan selama total tidak melebihi 3 gambar. --}}
             <div>
-                <label class="block text-body-md font-semibold mb-1.5">Bukti (Foto/File)</label>
-                <div class="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-outline-variant bg-surface-container-lowest @error('bukti') border-error @enderror">
-                    <button type="button" @click="$refs.buktiInput.click()"
-                        class="shrink-0 px-3 py-1.5 rounded-md bg-primary-container text-on-primary-container text-body-md font-semibold hover:shadow-sm transition-all">
-                        Choose File
-                    </button>
-                    {{-- Menampilkan nama file: kalau user sudah memilih file baru, tampilkan nama file baru tsb (teks biasa,
-                         karena belum diunggah). Kalau belum dan bukti lama ditandai untuk dihapus, tampilkan keterangan
-                         penghapusan. Kalau belum keduanya, tampilkan tautan bukti yang sudah ada (jika ada) atau placeholder. --}}
-                    <div class="flex-1 min-w-0 text-body-md">
-                        <template x-if="buktiNama">
-                            <span class="truncate block" x-text="buktiNama"></span>
-                        </template>
-                        <template x-if="!buktiNama && buktiDihapus">
-                            <span class="truncate block text-error italic">Bukti lama akan dihapus saat disimpan</span>
-                        </template>
-                        <template x-if="!buktiNama && !buktiDihapus">
-                            <div class="truncate">
-                                @if($item->bukti)
-                                    <a href="{{ route('izin.bukti', $item) }}" target="_blank" title="Lihat bukti saat ini: {{ $item->namaBuktiFile() }}"
-                                        class="inline-flex items-center gap-1.5 max-w-full font-semibold text-primary hover:underline align-middle">
-                                        <span class="material-symbols-outlined text-lg shrink-0">description</span>
-                                        <span class="truncate">{{ $item->namaBuktiFile() }}</span>
-                                    </a>
-                                @else
-                                    <span class="text-on-surface-variant">Belum ada file dipilih</span>
-                                @endif
+                <label class="block text-body-md font-semibold mb-1.5">Bukti (Foto)</label>
+                <div class="rounded-lg border border-outline-variant bg-surface-container-lowest p-2.5 @error('bukti') border-error @enderror @error('bukti.*') border-error @enderror">
+                    <div class="flex items-center gap-2">
+                        <button type="button" @click="$refs.buktiInput.click()" :disabled="sisaSlotBukti <= 0 || memproses"
+                            :class="sisaSlotBukti <= 0 ? 'opacity-50 cursor-not-allowed' : 'hover:shadow-sm'"
+                            class="shrink-0 px-3 py-1.5 rounded-md bg-primary-container text-on-primary-container text-body-md font-semibold transition-all">
+                            Tambah Gambar
+                        </button>
+                        <span class="flex-1 min-w-0 truncate text-body-md text-on-surface-variant"
+                            x-text="memproses ? 'Memproses gambar...' : (berkas.length ? (berkas.length + ' gambar baru dipilih') : 'Belum ada gambar baru dipilih')"></span>
+                    </div>
+                    <input type="file" name="bukti[]" x-ref="buktiInput" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple
+                        @change="tambahBukti($event)" class="hidden">
+                    {{-- Menyertakan urutan bukti lama yang dihapus ke server (penghapusan permanen terjadi saat form disimpan). --}}
+                    <template x-for="idx in hapusLama" :key="idx">
+                        <input type="hidden" name="hapus_bukti[]" :value="idx">
+                    </template>
+
+                    {{-- Daftar semua gambar di bawah tombol: bukti lama (yang belum dihapus) lalu gambar baru. Daftar disembunyikan saat kosong. --}}
+                    <div class="mt-2 space-y-2" x-show="(buktiLamaJumlah - hapusLama.length + berkas.length) > 0" x-cloak>
+                        @foreach($item->daftarBukti() as $i => $bukti)
+                            <div x-show="!hapusLama.includes({{ $i }})" class="flex items-center gap-2 px-2 py-1.5 rounded-md bg-surface-container-low">
+                                <span class="material-symbols-outlined text-lg shrink-0 text-on-surface-variant">{{ $bukti['gambar'] ? 'image' : 'description' }}</span>
+                                <a href="{{ route('izin.bukti', [$item, $i]) }}" target="_blank" title="Lihat bukti: {{ $bukti['nama'] }}"
+                                    class="flex-1 min-w-0 truncate font-semibold text-primary hover:underline">{{ $bukti['nama'] }}</a>
+                                <button type="button" title="Hapus gambar" @click="toggleHapusLama({{ $i }})"
+                                    class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant hover:bg-error-container hover:text-error hover:border-error transition-all">
+                                    <span class="material-symbols-outlined text-lg">close</span>
+                                </button>
+                            </div>
+                        @endforeach
+                        <template x-for="(f, i) in berkas" :key="f.__asal || (f.name + f.size)">
+                            <div class="flex items-center gap-2 px-2 py-1.5 rounded-md bg-surface-container-low">
+                                <span class="material-symbols-outlined text-lg shrink-0 text-on-surface-variant">image</span>
+                                <span class="flex-1 min-w-0 truncate text-body-md" x-text="f.name"></span>
+                                <span class="text-caption text-on-surface-variant shrink-0">Baru</span>
+                                <button type="button" title="Hapus gambar" @click="hapusBerkas(i)"
+                                    class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant hover:bg-error-container hover:text-error hover:border-error transition-all">
+                                    <span class="material-symbols-outlined text-lg">close</span>
+                                </button>
                             </div>
                         </template>
                     </div>
-                    <input type="file" name="bukti" x-ref="buktiInput" accept=".jpg,.jpeg,.png,.pdf"
-                        @change="buktiNama = $event.target.files[0]?.name || ''; if (buktiNama) buktiDihapus = false" class="hidden">
-                    {{-- Menyertakan penanda ke server saat bukti lama dipilih untuk dihapus (tanpa file baru). --}}
-                    <input type="hidden" name="hapus_bukti" :value="buktiDihapus ? '1' : '0'">
-                    <button type="button" x-show="buktiNama || {{ $item->bukti ? 'true' : 'false' }}" x-cloak
-                        :title="buktiNama ? 'Batalkan file baru' : (buktiDihapus ? 'Batalkan hapus bukti' : 'Hapus bukti lama')"
-                        @click="if (buktiNama) { buktiNama = ''; $refs.buktiInput.value = ''; } else { buktiDihapus = !buktiDihapus; }"
-                        :class="buktiDihapus && !buktiNama ? 'bg-error-container text-error border-error' : 'border-outline-variant text-on-surface-variant hover:bg-error-container hover:text-error hover:border-error'"
-                        class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border transition-all">
-                        <span class="material-symbols-outlined text-lg" x-text="buktiDihapus && !buktiNama ? 'undo' : 'close'"></span>
-                    </button>
                 </div>
-                {{-- Helper text di bawah form bukti selalu menampilkan format & ukuran maksimal file yang didukung,
-                     sama seperti pada form Tambah Ajuan, terlepas dari kondisi bukti lama/baru/dihapus. --}}
-                <p class="text-caption text-on-surface-variant mt-1">Format JPG, PNG, atau PDF, maksimal 5MB.</p>
+                <p class="text-caption text-on-surface-variant mt-1">Format gambar JPG atau PNG, total maksimal 3 gambar, masing-masing maksimal <span x-text="formatUkuran(maksUkuranBukti)"></span>. Gambar besar dikecilkan otomatis.</p>
+                <p class="text-caption text-error mt-1" x-show="buktiError" x-cloak x-text="buktiError"></p>
+                {{-- Menampilkan pesan bila unggahan sebelumnya ditolak server karena total ukurannya melebihi batas (lihat Handler PostTooLargeException). --}}
+                @if(request()->boolean('gagal_unggah'))
+                    <p class="text-caption text-error mt-1">Ukuran total gambar yang diunggah terlalu besar untuk server ini. Kecilkan ukuran gambar atau kurangi jumlahnya lalu coba lagi.</p>
+                @endif
                 @error('bukti')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
+                @foreach(collect($errors->get('bukti.*'))->flatten()->unique() as $pesan)
+                    <p class="text-caption text-error mt-1">{{ $pesan }}</p>
+                @endforeach
             </div>
 
             {{-- Menyediakan input alasan pengajuan izin/sakit/cuti. --}}
@@ -146,7 +156,7 @@
         {{-- Menampilkan tombol/aksi untuk membatalkan atau menyimpan perubahan pengajuan. --}}
         <div class="flex items-center justify-end gap-3 mt-6 pt-6 border-t border-outline-variant/20">
             <a href="{{ route('izin.show', $item) }}" class="border border-outline-variant text-secondary font-semibold px-6 py-2.5 rounded-lg hover:bg-surface-container-low transition-all">Batal</a>
-            <button type="submit" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Simpan Perubahan</button>
+            <button type="submit" :disabled="memproses" :class="memproses ? 'opacity-60 cursor-wait' : ''" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Simpan Perubahan</button>
         </div>
     </form>
 </div>

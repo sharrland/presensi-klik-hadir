@@ -92,7 +92,7 @@ class PresensiController extends Controller
 
         // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti).
         if ($this->presensiService->statusSudahDitentukan($presensi, $karyawan)) {
-            return $this->balas($request, false, "Anda tidak dapat presensi masuk karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika ini tidak sesuai.");
+            return $this->balas($request, false, "Presensi masuk tidak dapat dilakukan karena status hari ini tercatat sebagai {$presensi->status}. Hubungi admin jika tidak sesuai.");
         }
 
         // Menangani kondisi ketika hari ini adalah hari libur atau karyawan sedang dalam masa Izin/Sakit/Cuti yang disetujui.
@@ -103,7 +103,7 @@ class PresensiController extends Controller
         // Menangani kondisi ketika belum waktunya atau sudah lewat waktunya untuk presensi masuk.
         if (! $this->presensiService->bisaPresensiMasuk($karyawan, $presensi)) {
             return $this->balas($request, false, $this->presensiService->shiftSudahLewat($karyawan)
-                ? 'Jam shift Anda hari ini sudah lewat, tidak bisa presensi masuk lagi. Hubungi admin jika Anda sebenarnya masuk kerja.'
+                ? 'Shift telah berakhir, sehingga presensi masuk tidak dapat dilakukan. Silakan hubungi admin jika Anda sebenarnya masuk kerja.'
                 : 'Belum waktunya untuk presensi masuk.');
         }
 
@@ -161,7 +161,7 @@ class PresensiController extends Controller
 
         // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti).
         if ($this->presensiService->statusSudahDitentukan($presensi, $karyawan)) {
-            return $this->balas($request, false, "Anda tidak dapat presensi pulang karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika ini tidak sesuai.");
+            return $this->balas($request, false, "Presensi pulang tidak bisa dilakukan karena status hari ini sudah tercatat sebagai {$presensi->status}. Hubungi admin jika tidak sesuai.");
         }
 
         // Menangani kondisi ketika hari ini adalah hari libur atau karyawan sedang dalam masa Izin/Sakit/Cuti yang disetujui.
@@ -200,7 +200,7 @@ class PresensiController extends Controller
 
         // Menampilkan pesan sukses, disertai peringatan khusus apabila karyawan presensi pulang tanpa pernah presensi masuk sebelumnya.
         return $this->balas($request, true, $presensiTerbaru->jam_masuk === null
-            ? 'Presensi pulang dicatat. Namun perlu diketahui, Anda belum tercatat presensi masuk hari ini - hubungi admin jika ini tidak sesuai.'
+            ? 'Presensi pulang berhasil dicatat, Namun Anda belum melakukan presensi masuk hari ini. Silakan hubungi admin jika diperlukan.'
             : 'Presensi pulang berhasil dicatat.');
     }
 
@@ -233,7 +233,7 @@ class PresensiController extends Controller
                 return $this->tolakPresensi(
                     $karyawan,
                     'galeri',
-                    'Foto dari galeri belum diizinkan untuk akun Anda. Ambil foto lewat tombol "Buka Kamera". Jika kamera HP bermasalah, minta admin memberi izin galeri, lalu muat ulang halaman ini.'
+                    'Foto dari galeri belum diizinkan. Silakan ambil foto melalui kamera atau hubungi admin untuk mendapatkan izin.'
                 );
             }
         } elseif ($request->hasFile('foto')) {
@@ -280,7 +280,7 @@ class PresensiController extends Controller
                 return $this->tolakPresensi(
                     $karyawan,
                     'akurasi',
-                    'Akurasi GPS terlalu rendah (±'.round($accuracy).' m, batas '.$batasAkurasiMeter.' m). Pindah ke area terbuka atau dekat jendela, tunggu beberapa detik, lalu tekan "Perbarui Lokasi".',
+                    'Akurasi GPS terlalu rendah (±'.round($accuracy).' m, batas '.$batasAkurasiMeter.' m). Pindah ke area terbuka, lalu tekan "Perbarui Lokasi".',
                     ['akurasi' => round($accuracy)]
                 );
             }
@@ -309,7 +309,7 @@ class PresensiController extends Controller
                     return $this->tolakPresensi(
                         $karyawan,
                         'lokasi_batas',
-                        "Posisi Anda sekitar {$jarakTampil} m dari titik presensi (batas {$radiusTampil} m), tetapi akurasi GPS ±".round($accuracy).' m belum cukup untuk memastikan Anda di dalam radius. Tunggu beberapa detik sampai akurasi membaik, lalu tekan "Perbarui Lokasi" dan coba lagi.',
+                        "Posisi Anda sekitar {$jarakTampil} m dari titik presensi (batas {$radiusTampil} m), tetapi akurasi GPS ±".round($accuracy).' m belum cukup untuk memastikan Anda di dalam radius.Tunggu hingga akurasi membaik, lalu tekan "Perbarui Lokasi".',
                         $konteks
                     );
                 }
@@ -317,7 +317,7 @@ class PresensiController extends Controller
                 return $this->tolakPresensi(
                     $karyawan,
                     'lokasi_luar',
-                    "Anda berada di luar radius presensi: sekitar {$jarakTampil} m dari titik presensi (batas {$radiusTampil} m). Mendekatlah ke lokasi kerja, lalu tekan \"Perbarui Lokasi\".",
+                    "Anda berada di luar radius presensi, sekitar {$jarakTampil} m dari titik presensi (batas {$radiusTampil} m). Mendekatlah ke lokasi kerja, lalu tekan \"Perbarui Lokasi\".",
                     $konteks
                 );
             }
@@ -339,9 +339,9 @@ class PresensiController extends Controller
     {
         return [
             'foto.required' => 'Foto selfie wajib diambil sebelum presensi.',
-            'foto.uploaded' => 'Foto gagal diunggah (kemungkinan ukurannya melebihi batas server). Pilih foto yang lebih kecil atau ambil ulang lewat kamera.',
+            'foto.uploaded' => 'Foto gagal diunggah karena ukurannya melebihi batas. Pilih foto yang lebih kecil atau ambil foto baru.',
             'foto.image' => 'File yang dipilih bukan gambar. Pilih foto berformat JPG, PNG, atau WEBP.',
-            'foto.mimes' => 'Format foto tidak didukung. Gunakan JPG, PNG, atau WEBP (foto HEIC dari iPhone sebaiknya diambil ulang lewat tombol "Buka Kamera").',
+            'foto.mimes' => 'Format foto tidak didukung. Gunakan format JPG, PNG, atau ambil foto melalui kamera.',
             'foto.max' => 'Ukuran foto terlalu besar (maksimal 5 MB). Pilih foto lain atau ambil ulang lewat kamera.',
         ];
     }
@@ -642,6 +642,10 @@ class PresensiController extends Controller
             $p->status_sebagian_hari = $izinJam ? "{$izinJam->jenis} Sebagian Hari" : null;
 
             $p->izin_jam_tampilan = $izinJam;
+
+            // Menandai Jam Pulang "(Awal)" memakai aturan terpusat PresensiService::pulangAwal(), termasuk kasus
+            // pulang sebelum jam selesai lembur yang sudah Disetujui.
+            $p->pulang_awal = $this->presensiService->pulangAwal($p);
 
             // Menyembunyikan status utama (badge Izin/Sakit mentah) untuk baris "jaga-jaga" Sebagian Hari yang
             // tanggal presensinya BELUM TIBA - konsisten dengan dataDetailPresensi(): status presensi belum

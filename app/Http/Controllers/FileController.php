@@ -12,19 +12,19 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 class FileController extends Controller
 {
     // Menampilkan bukti izin langsung di dalam halaman (inline), dipakai untuk pratinjau gambar/PDF pada modal.
-    public function bukti(Izin $izin): BinaryFileResponse
+    public function bukti(Izin $izin, int $urutan = 0): BinaryFileResponse
     {
-        return $this->serveBukti($izin, unduh: false);
+        return $this->serveBukti($izin, $urutan, unduh: false);
     }
 
     // Menyediakan unduhan bukti izin sebagai file lampiran, menggunakan nama file asli seperti yang dilampirkan karyawan.
-    public function buktiUnduh(Izin $izin): BinaryFileResponse
+    public function buktiUnduh(Izin $izin, int $urutan = 0): BinaryFileResponse
     {
-        return $this->serveBukti($izin, unduh: true);
+        return $this->serveBukti($izin, $urutan, unduh: true);
     }
 
     // Menyajikan file bukti izin sebagai tampilan inline atau unduhan, setelah memastikan hak akses dan keberadaan filenya.
-    private function serveBukti(Izin $izin, bool $unduh): BinaryFileResponse
+    private function serveBukti(Izin $izin, int $urutan, bool $unduh): BinaryFileResponse
     {
         // Membatasi akses bukti izin hanya untuk admin atau karyawan pemilik pengajuan tsb.
         $this->authorizeIzin($izin);
@@ -34,24 +34,27 @@ class FileController extends Controller
         // TANPA pengecekan ini di awal, membuka URL bukti untuk pengajuan yang tidak melampirkan apa pun
         // menghasilkan HTTP 500 alih-alih 404 yang seharusnya (perbaikan bug, lihat temuan pengujian mengenai
         // FileController::serveBukti()).
-        abort_unless($izin->bukti, 404);
+        // Satu pengajuan boleh memiliki hingga 3 bukti: $urutan (mulai 0) menentukan bukti mana yang disajikan,
+        // dan 404 bila urutan tsb tidak ada.
+        $bukti = $izin->daftarBukti()[$urutan] ?? null;
+        abort_unless($bukti, 404);
 
         // Menentukan disk tempat file bukti tersimpan. File baru disimpan di disk 'presensi_private'
         // (di luar storage/app/public, sehingga tidak pernah ter-expose lewat symlink public/storage).
         // Fallback ke disk 'public' hanya untuk file LAMA yang sempat tersimpan di sana sebelum
         // perbaikan ini diterapkan - hapus fallback ini setelah semua file lama dipindahkan (lihat
         // catatan migrasi data di akhir file ini).
-        $disk = Storage::disk('presensi_private')->exists($izin->bukti) ? 'presensi_private' : 'public';
+        $disk = Storage::disk('presensi_private')->exists($bukti['path']) ? 'presensi_private' : 'public';
 
         // Memastikan file bukti benar-benar tersedia di storage sebelum disajikan.
-        abort_unless(Storage::disk($disk)->exists($izin->bukti), 404);
+        abort_unless(Storage::disk($disk)->exists($bukti['path']), 404);
 
         // Storage::disk() bertipe kembalian Filesystem (kontrak) yang tidak mendeklarasikan path(); implementasi aslinya
         // (FilesystemAdapter) memilikinya, sehingga anotasi tipe ini hanya untuk menghilangkan peringatan IDE (P1013).
         /** @var \Illuminate\Filesystem\FilesystemAdapter $diskBukti */
         $diskBukti = Storage::disk($disk);
-        $pathAsli = $diskBukti->path($izin->bukti);
-        $namaFile = $izin->namaBuktiFile();
+        $pathAsli = $diskBukti->path($bukti['path']);
+        $namaFile = $bukti['nama'];
 
         // Menentukan cara penyajian file: diunduh sebagai attachment atau ditampilkan inline di dalam halaman.
         return $unduh

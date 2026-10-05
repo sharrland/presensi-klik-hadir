@@ -131,8 +131,10 @@ class IzinController extends Controller
             'jam_mulai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam'],
             'jam_selesai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam', 'after:jam_mulai'],
             'alasan' => ['nullable', 'string'],
-            'bukti' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
-        ]);
+            // Bukti hanya boleh berupa GAMBAR (JPG/PNG), maksimal 3 gambar, masing-masing maksimal 5MB.
+            'bukti' => ['nullable', 'array', 'max:' . Izin::MAKS_BUKTI],
+            'bukti.*' => ['file', 'mimes:jpg,jpeg,png', 'mimetypes:image/jpeg,image/png', 'max:5120'],
+        ], $this->pesanValidasiBukti());
 
         $karyawan = $this->currentKaryawan()->loadMissing('shift');
 
@@ -193,12 +195,20 @@ class IzinController extends Controller
         // file unik - disk ini tidak pernah ter-symlink ke public/storage (lihat config/filesystems.php),
         // sambil menyimpan nama file asli secara terpisah agar admin melihat nama yang sama seperti yang
         // dilampirkan karyawan.
-        $data['bukti'] = $request->hasFile('bukti') ? $request->file('bukti')->store('izin/bukti', 'presensi_private') : null;
-        $data['bukti_nama_file'] = $request->hasFile('bukti') ? $request->file('bukti')->getClientOriginalName() : null;
+        // Satu pengajuan boleh melampirkan hingga 3 gambar: path dan nama aslinya disimpan sebagai daftar (JSON).
+        [$pathBukti, $namaBukti] = $this->simpanBuktiBaru($request->file('bukti', []));
+        $data['bukti'] = Izin::susunDaftar($pathBukti);
+        $data['bukti_nama_file'] = Izin::susunDaftar($namaBukti);
         $data['status'] = 'Menunggu';
 
-        // Menyimpan data pengajuan izin baru ke dalam database.
-        Izin::create($data);
+        // Menyimpan data pengajuan izin baru ke dalam database; bila gagal, file bukti yang sudah terunggah dibersihkan agar tidak menjadi file yatim.
+        try {
+            Izin::create($data);
+        } catch (\Throwable $e) {
+            array_map(fn (string $path) => $this->hapusFileBukti($path), $pathBukti);
+
+            throw $e;
+        }
 
         // Menampilkan pesan sukses setelah pengajuan berhasil dikirim.
         Toast::success('Pengajuan izin berhasil dikirim, menunggu persetujuan admin.');
@@ -354,9 +364,13 @@ class IzinController extends Controller
             'jam_mulai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam'],
             'jam_selesai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam', 'after:jam_mulai'],
             'alasan' => ['nullable', 'string'],
-            'bukti' => ['nullable', 'file', 'mimes:jpg,jpeg,png,pdf', 'max:5120'],
-            'hapus_bukti' => ['nullable', 'boolean'],
-        ]);
+            // Bukti baru (gambar JPG/PNG, masing-masing maks 5MB) ditambahkan ke bukti yang masih dipertahankan; total maksimal 3 gambar.
+            'bukti' => ['nullable', 'array', 'max:' . Izin::MAKS_BUKTI],
+            'bukti.*' => ['file', 'mimes:jpg,jpeg,png', 'mimetypes:image/jpeg,image/png', 'max:5120'],
+            // Daftar urutan (mulai 0) bukti lama yang ditandai untuk dihapus.
+            'hapus_bukti' => ['nullable', 'array'],
+            'hapus_bukti.*' => ['integer', 'min:0'],
+        ], $this->pesanValidasiBukti());
 
         // Memuat data karyawan pemilik ajuan lebih awal (beserta relasi shift) untuk dipakai pada validasi Hari
         // Libur, durasi "Jam", maupun pengecekan tumpang tindih Lembur di bawah - menghindari query berulang
@@ -414,30 +428,79 @@ class IzinController extends Controller
             ]);
         }
 
-        // Menangani kondisi ketika file bukti baru diunggah: bukti lama dihapus dari storage dan digantikan dengan file baru; jika tidak diunggah, bukti lama tetap dipakai.
-        if ($request->hasFile('bukti')) {
-            if ($izin->bukti) {
-                // File lama bisa berada di disk 'public' (dibuat sebelum perbaikan disk privat) atau
-                // 'presensi_private' (dibuat sesudahnya) - hapus dari mana pun ia benar-benar ada.
-                Storage::disk(Storage::disk('presensi_private')->exists($izin->bukti) ? 'presensi_private' : 'public')->delete($izin->bukti);
-            }
-            $data['bukti'] = $request->file('bukti')->store('izin/bukti', 'presensi_private');
-            $data['bukti_nama_file'] = $request->file('bukti')->getClientOriginalName();
-        } elseif ($request->boolean('hapus_bukti') && $izin->bukti) {
-            // Menangani kondisi ketika karyawan memilih untuk menghapus bukti lama tanpa menggantinya dengan file baru
-            // (tombol "x" pada bukti lama di form edit): bukti lama dihapus dari storage dan kolomnya dikosongkan.
-            Storage::disk(Storage::disk('presensi_private')->exists($izin->bukti) ? 'presensi_private' : 'public')->delete($izin->bukti);
-            $data['bukti'] = null;
-            $data['bukti_nama_file'] = null;
+        // Menentukan bukti lama yang dipertahankan (yang tidak ditandai hapus) lalu memastikan total bukti
+        // (dipertahankan + baru) tidak melebihi batas maksimal sebelum ada file yang disimpan.
+        $buktiLama = $izin->daftarBukti();
+        $urutanHapus = array_map('intval', (array) $request->input('hapus_bukti', []));
+        $buktiDipertahankan = array_values(array_filter($buktiLama, fn ($b, $i) => ! in_array($i, $urutanHapus, true), ARRAY_FILTER_USE_BOTH));
+        $buktiDihapus = array_values(array_filter($buktiLama, fn ($b, $i) => in_array($i, $urutanHapus, true), ARRAY_FILTER_USE_BOTH));
+        $fileBaru = $request->file('bukti', []);
+
+        if (count($buktiDipertahankan) + count($fileBaru) > Izin::MAKS_BUKTI) {
+            return back()->withInput()->withErrors([
+                'bukti' => 'Total bukti maksimal ' . Izin::MAKS_BUKTI . ' gambar. Hapus bukti lama terlebih dahulu bila ingin menambah gambar baru.',
+            ]);
         }
 
-        // Memperbarui data pengajuan dengan data yang sudah divalidasi.
-        $izin->update($data);
+        // Menyimpan gambar baru dan menyusun daftar akhir bukti (bukti yang dipertahankan lebih dulu, lalu yang baru).
+        [$pathBaru, $namaBaru] = $this->simpanBuktiBaru($fileBaru);
+        $data['bukti'] = Izin::susunDaftar(array_merge(array_column($buktiDipertahankan, 'path'), $pathBaru));
+        $data['bukti_nama_file'] = Izin::susunDaftar(array_merge(array_column($buktiDipertahankan, 'nama'), $namaBaru));
+        unset($data['hapus_bukti']);
+
+        // Memperbarui data pengajuan dengan data yang sudah divalidasi; bila gagal, gambar baru yang sudah terunggah dibersihkan.
+        try {
+            $izin->update($data);
+        } catch (\Throwable $e) {
+            array_map(fn (string $path) => $this->hapusFileBukti($path), $pathBaru);
+
+            throw $e;
+        }
+
+        // Menghapus dari storage file bukti lama yang ditandai hapus, hanya setelah data berhasil diperbarui.
+        foreach ($buktiDihapus as $bukti) {
+            $this->hapusFileBukti($bukti['path']);
+        }
 
         // Menampilkan pesan sukses setelah pengajuan berhasil diperbarui.
         Toast::success('Pengajuan izin berhasil diperbarui.');
 
         return redirect()->route('izin.index');
+    }
+
+    // Menyimpan daftar gambar bukti ke storage privat (disk 'presensi_private', BUKAN 'public') dengan nama file unik,
+    // dan mengembalikan [daftar path, daftar nama asli] dengan urutan sama.
+    private function simpanBuktiBaru(array $files): array
+    {
+        $path = [];
+        $nama = [];
+
+        foreach ($files as $file) {
+            $path[] = $file->store('izin/bukti', 'presensi_private');
+            $nama[] = $file->getClientOriginalName();
+        }
+
+        return [$path, $nama];
+    }
+
+    // Menghapus satu file bukti dari storage, baik yang berada di disk 'presensi_private' maupun disk 'public' (file lama).
+    private function hapusFileBukti(string $path): void
+    {
+        Storage::disk(Storage::disk('presensi_private')->exists($path) ? 'presensi_private' : 'public')->delete($path);
+    }
+
+    // Menyediakan pesan validasi berbahasa Indonesia untuk kolom bukti (jumlah, format, dan ukuran gambar).
+    private function pesanValidasiBukti(): array
+    {
+        return [
+            'bukti.array' => 'Bukti harus berupa gambar.',
+            'bukti.max' => 'Bukti maksimal ' . Izin::MAKS_BUKTI . ' gambar.',
+            'bukti.*.file' => 'Bukti harus berupa file gambar yang valid.',
+            'bukti.*.mimes' => 'Bukti hanya boleh berformat gambar JPG, JPEG, atau PNG.',
+            'bukti.*.mimetypes' => 'Bukti hanya boleh berformat gambar JPG, JPEG, atau PNG.',
+            'bukti.*.max' => 'Ukuran setiap gambar bukti maksimal 5MB.',
+            'bukti.*.uploaded' => 'Gambar bukti gagal diunggah karena melebihi batas server (maksimal ' . round(Izin::batasUnggahBukti()['per_file'] / 1048576, 1) . 'MB per gambar). Kecilkan ukuran gambar lalu coba lagi.',
+        ];
     }
 
     // Memastikan aturan tambahan durasi "Jam" terpenuhi: hanya berlaku untuk jenis Izin/Sakit (bukan Cuti) dan hanya untuk satu tanggal yang sama; mengembalikan pesan error, atau null apabila valid.
@@ -632,8 +695,12 @@ class IzinController extends Controller
         // Membatasi akses hapus hanya untuk pihak pengaju dan hanya selagi status masih "Menunggu".
         $this->authorizeEdit($izin);
 
-        // Menghapus data pengajuan dari database.
+        // Menghapus data pengajuan dari database, lalu seluruh file buktinya dari storage agar tidak menjadi file yatim.
+        $daftarBukti = $izin->daftarBukti();
         $izin->delete();
+        foreach ($daftarBukti as $bukti) {
+            $this->hapusFileBukti($bukti['path']);
+        }
 
         // Menampilkan pesan sukses setelah pengajuan berhasil dihapus.
         Toast::success('Pengajuan berhasil dihapus.');

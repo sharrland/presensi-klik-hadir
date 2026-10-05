@@ -19,6 +19,28 @@
     .info { display: grid; grid-template-columns: 140px 1fr; row-gap: 4px; margin-bottom: 16px; }
     .ket-table { width: auto; margin-top: 6px; }
     .ket-table td { border: none; text-align: left; padding: 2px 16px 2px 0; }
+    /* Memastikan warna latar badge ikut tercetak ke PDF dan halaman berorientasi landscape agar 10 kolom Riwayat Presensi muat. */
+    * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    @page { size: A4 landscape; margin: 10mm; }
+    /* Tabel Riwayat Presensi: garis hitam, header polos, sama seperti format tabel yang diminta. */
+    table.riwayat { table-layout: auto; }
+    table.riwayat th, table.riwayat td { border: 1px solid #000; padding: 5px 4px; vertical-align: middle; text-align: center; }
+    table.riwayat th { background: #fff; text-transform: uppercase; font-weight: 700; }
+    table.riwayat tbody { page-break-inside: avoid; break-inside: avoid; }
+    table.riwayat img { width: 56px; height: 56px; object-fit: cover; border-radius: 4px; display: block; margin: 0 auto; }
+    table.riwayat .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-weight: 600; font-size: 10px; }
+    table.riwayat .lokasi a { color: #1a1a1a; font-weight: 700; text-decoration: none; }
+    /* Tabel Presensi Bulanan & Rekap Lembur: header abu-abu huruf kapital, hanya garis pemisah antarbaris, seperti tampilan halaman Detail Rekap Presensi. */
+    h2.judul { font-size: 14px; margin: 22px 0 0; }
+    p.periode { margin: 2px 0 0; color: #555; }
+    table.web { margin-top: 8px; }
+    table.web th, table.web td { border: none; border-bottom: 1px solid #ddd; padding: 6px 6px; text-align: left; vertical-align: middle; }
+    table.web th { background: #f0f0f0; text-transform: uppercase; font-size: 10px; font-weight: 700; color: #444; }
+    table.web.kalender th, table.web.kalender td { text-align: center; padding: 5px 2px; }
+    table.web.kalender th.bulan, table.web.kalender td.bulan { text-align: left; white-space: nowrap; padding-left: 6px; font-weight: 600; }
+    table.web td.total { font-weight: 700; color: #0961d9; }
+    .legenda { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+    .legenda span { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: 999px; font-weight: 600; }
     @media print { .no-print { display: none; } }
 </style>
 </head>
@@ -41,9 +63,10 @@
 
     {{-- Menampilkan tampilan khusus berdasarkan kondisi jenis rekap yang mencakup Presensi Bulanan. --}}
     @if(in_array($jenisRekap, ['presensi', 'semua'], true))
-    <h2 style="font-size: 13px; margin: 16px 0 0;">Rekap Presensi Bulanan</h2>
-    {{-- Menampilkan daftar rekap presensi harian dalam bentuk tabel cetak. --}}
-    <table>
+    <h2 class="judul">Rekap Presensi Bulanan</h2>
+    <p class="periode">Menampilkan {{ $judulPeriode }}</p>
+    {{-- Menampilkan daftar rekap presensi harian dalam bentuk tabel cetak, sama seperti tabel Rekap Presensi Bulanan di halaman detail. --}}
+    <table class="web kalender">
         <thead>
             <tr>
                 <th class="bulan">Bulan</th>
@@ -53,145 +76,182 @@
             </tr>
         </thead>
         <tbody>
-            @foreach($bulanData as $blok)
+            @forelse($bulanData as $blok)
                 <tr>
                     <td class="bulan">{{ $blok['label'] }}</td>
                     @foreach($blok['hari'] as $h)
                         <td @if($h['bg'] ?? false) style="background:{{ $h['bg'] }}; color:{{ $h['text'] }}; font-weight:600;" @endif>{{ $h['kode'] }}</td>
                     @endforeach
                 </tr>
-            @endforeach
+            @empty
+                <tr><td colspan="32" style="text-align:center;">Tidak ada data</td></tr>
+            @endforelse
         </tbody>
     </table>
 
-    @php
-        // Menentukan susunan baris keterangan kode status presensi untuk tampilan cetak.
-        $ket = collect($keteranganKode)->keyBy('warna');
-        $barisKeterangan = [
-            ['TepatWaktu', 'Sakit', 'Alpha'],
-            ['Terlambat', 'Izin', 'TidakMasuk'],
-            ['Libur', 'Cuti', 'TidakPulang'],
-        ];
-    @endphp
-    {{-- Menampilkan keterangan kode status presensi yang digunakan pada tabel. --}}
-    <p class="keterangan">Keterangan:</p>
-    <table class="ket-table">
-        <tbody>
-            @foreach($barisKeterangan as $baris)
-                <tr>
-                    @foreach($baris as $warna)
-                        @php($k = $ket[$warna])
-                        <td>
-                            <span style="display:inline-block; padding:2px 8px; border-radius:999px; background:{{ $k['bg'] }}; color:{{ $k['text'] }}; font-weight:600;">
-                                @if($k['kode']){{ $k['kode'] }} = @endif{{ $k['label'] }}
-                            </span>
-                        </td>
-                    @endforeach
-                </tr>
-            @endforeach
-        </tbody>
-    </table>
+    {{-- Menampilkan keterangan kode status presensi dengan urutan dan tampilan yang sama seperti halaman detail. --}}
+    <p class="periode" style="margin-top: 12px;">Keterangan:</p>
+    <div class="legenda">
+        @foreach($keteranganKode as $k)
+            <span style="background:{{ $k['bg'] }}; color:{{ $k['text'] }};">
+                @if($k['kode'])<b>{{ $k['kode'] }}</b>@endif
+                {{ $k['label'] }}
+            </span>
+        @endforeach
+    </div>
     @endif
 
     {{-- Menampilkan tampilan khusus berdasarkan kondisi jenis rekap yang mencakup Riwayat Presensi. --}}
     @if(in_array($jenisRekap, ['riwayat', 'semua'], true))
-    <h2 style="font-size: 13px; margin: 20px 0 0;">Riwayat Presensi</h2>
-    {{-- Menampilkan daftar riwayat presensi harian dalam bentuk tabel cetak. Kolom-kolom di bawah ini SENGAJA
-         disusun sama persis dengan kolom pada tabel Riwayat Presensi versi web (lihat rekap-presensi-detail.blade.php),
-         termasuk kolom Sumber Foto Masuk/Sumber Foto Keluar (Kamera/Galeri) di kanan foto masuk/pulang, serta
-         penanda "Mirip Foto Lama" pada foto apabila ada, agar informasi yang terlihat di layar maupun di berkas PDF selalu konsisten. --}}
-    <table>
+    <h2 class="judul">Riwayat Presensi</h2>
+    <p class="periode">Menampilkan {{ $judulPeriode }}</p>
+    {{-- Menampilkan tabel Riwayat Presensi dengan susunan kolom yang SAMA dengan tabel di halaman detail:
+         NO | TANGGAL | SHIFT | JENIS | JAM | FOTO | SUMBER FOTO | LOKASI | STATUS | KETERANGAN.
+         Presensi biasa tampil dua baris (Presensi Masuk dan Presensi Pulang) dengan No, Tanggal, Shift, Status, dan Keterangan
+         digabung; tanggal berstatus Izin/Sakit/Cuti tampil satu baris "Pengajuan" berisi bukti foto dan alasan pengajuan.
+         Data sudah diurutkan oleh controller dengan pipeline yang sama seperti tabel web (default terlama -> terbaru), nomor urut
+         dihitung dari 1. Tiap tanggal dibungkus tbody sendiri agar barisnya tidak terpotong antar halaman. --}}
+    <table class="riwayat">
         <thead>
             <tr>
-                <th>No</th>
+                <th style="width:32px;">No</th>
                 <th>Tanggal</th>
                 <th>Shift</th>
-                <th>Jam Masuk</th>
-                <th>Foto Masuk</th>
-                <th>Sumber Foto Masuk</th>
-                <th>Lokasi Masuk</th>
-                <th>Jam Pulang</th>
-                <th>Foto Pulang</th>
-                <th>Sumber Foto Keluar</th>
-                <th>Lokasi Keluar</th>
-                <th>Status Presensi</th>
+                <th>Jenis</th>
+                <th>Jam</th>
+                <th>Foto</th>
+                <th>Sumber Foto</th>
+                <th>Lokasi</th>
+                <th>Status</th>
+                <th>Keterangan</th>
             </tr>
         </thead>
-        <tbody>
-            @forelse($riwayatData as $i => $row)
-                @php($p = $row['presensi'])
-                <tr>
-                    <td>{{ $i + 1 }}</td>
-                    <td>{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
-                    <td style="text-align:left;">{{ $row['shift_label'] }}</td>
-                    <td>{{ $row['jam_masuk']?->format('H:i') ?? '-' }}</td>
-                    {{-- Menampilkan bukti foto presensi masuk beserta penanda foto mirip, sama seperti tampilan web. --}}
-                    <td style="text-align:left;">
-                        @if($p->foto_masuk)
-                            <div style="margin-bottom:3px;">
-                                @if($p->foto_masuk_mirip_sebelumnya)
-                                    <span style="display:inline-block; padding:1px 6px; border-radius:999px; font-size:9px; font-weight:600; background:#ffebee; color:#c62828;">Mirip Foto Lama</span>
+        @forelse($riwayatData as $row)
+            @php($p = $row['presensi'])
+            <tbody>
+                @if($row['tipe'] === 'pengajuan')
+                    <tr>
+                        <td>{{ $loop->iteration }}</td>
+                        <td style="white-space:nowrap;">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
+                        <td>
+                            {{ $row['shift_label'] }}
+                            @if($row['shift_jam'])
+                                <br><span style="white-space:nowrap;">{{ $row['shift_jam'] }}</span>
+                            @endif
+                        </td>
+                        <td style="font-weight:600;">Pengajuan {{ $row['jenis_pengajuan'] }}</td>
+                        <td>-</td>
+                        {{-- Menampilkan gambar bukti pengajuan (maksimal 3) atau keterangan bila tidak ada bukti. --}}
+                        <td>
+                            @if(count($row['bukti']) > 0)
+                                <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:4px;">
+                                    @foreach($row['bukti'] as $bi => $bukti)
+                                        @if($bukti['gambar'])
+                                            <img src="{{ route('izin.bukti', [$row['izin'], $bi]) }}" alt="{{ $bukti['nama'] }}" style="margin:0;">
+                                        @else
+                                            <span>{{ $bukti['nama'] }}</span>
+                                        @endif
+                                    @endforeach
+                                </div>
+                            @else
+                                Tidak ada bukti
+                            @endif
+                        </td>
+                        <td>-</td>
+                        <td>-</td>
+                        <td>
+                            <span class="badge" style="background:{{ $row['status_bg'] ?? '#eee' }}; color:{{ $row['status_text'] ?? '#333' }};">{{ $row['status_label'] }}</span>
+                        </td>
+                        <td>{{ $row['keterangan'] }}</td>
+                    </tr>
+                @else
+                @foreach(['masuk', 'pulang'] as $jenis)
+                    @php($adaFoto = (bool) $p->{'foto_' . $jenis})
+                    @php($sumberFoto = $p->{'sumber_foto_' . $jenis})
+                    @php($miripFoto = (bool) $p->{'foto_' . $jenis . '_mirip_sebelumnya'})
+                    @php($lat = $p->{'latitude_' . $jenis})
+                    @php($lng = $p->{'longitude_' . $jenis})
+                    @php($jam = $row['jam_' . $jenis])
+                    <tr>
+                        {{-- Menampilkan No, Tanggal (d M Y, sama dengan tabel Rekap Lembur), dan Shift (nama + jam shift) hanya pada baris pertama. --}}
+                        @if($loop->first)
+                            <td rowspan="2">{{ $loop->parent->iteration }}</td>
+                            <td rowspan="2" style="white-space:nowrap;">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
+                            <td rowspan="2">
+                                {{ $row['shift_label'] }}
+                                @if($row['shift_jam'])
+                                    <br><span style="white-space:nowrap;">{{ $row['shift_jam'] }}</span>
                                 @endif
-                            </div>
-                            <img src="{{ route('presensi.foto', [$p, 'masuk']) }}" alt="Foto Presensi Masuk" style="width:40px; height:40px; object-fit:cover; border-radius:4px;">
-                        @else
-                            <span style="color:#999;">-</span>
+                            </td>
                         @endif
-                    </td>
-                    <td>{{ $p->foto_masuk ? $row['sumber_foto_masuk'] : '-' }}</td>
-                    <td style="text-align:left;">
-                        @if($p->latitude_masuk && $p->longitude_masuk)
-                            Lat: {{ $p->latitude_masuk }}, Long: {{ $p->longitude_masuk }}
-                        @else
-                            -
-                        @endif
-                    </td>
-                    <td>{{ $row['jam_pulang']?->format('H:i') ?? '-' }}</td>
-                    {{-- Menampilkan bukti foto presensi pulang beserta penanda foto mirip, sama seperti tampilan web. --}}
-                    <td style="text-align:left;">
-                        @if($p->foto_pulang)
-                            <div style="margin-bottom:3px;">
-                                @if($p->foto_pulang_mirip_sebelumnya)
-                                    <span style="display:inline-block; padding:1px 6px; border-radius:999px; font-size:9px; font-weight:600; background:#ffebee; color:#c62828;">Mirip Foto Lama</span>
+                        <td style="font-weight:600;">Presensi {{ ucfirst($jenis) }}</td>
+                        <td style="white-space:nowrap;">{{ $jam?->format('H:i') ?? '-' }}</td>
+                        {{-- Menampilkan bukti foto presensi. --}}
+                        <td>
+                            @if($adaFoto)
+                                <img src="{{ route('presensi.foto', [$p, $jenis]) }}" alt="Foto Presensi {{ ucfirst($jenis) }}">
+                            @else
+                                <span style="color:#999;">-</span>
+                            @endif
+                        </td>
+                        {{-- Menampilkan sumber foto (Kamera/Galeri) beserta peringatan pHash "Mirip Foto Lama". --}}
+                        <td>
+                            @if($adaFoto)
+                                @if($sumberFoto === 'galeri')
+                                    <span class="badge" style="background:#fff8e1; color:#ff8f00;">Dari Galeri</span>
+                                @elseif($sumberFoto === 'kamera')
+                                    <span class="badge" style="background:#e8f5e9; color:#2e7d32;">Dari Kamera</span>
+                                @else
+                                    -
                                 @endif
-                            </div>
-                            <img src="{{ route('presensi.foto', [$p, 'pulang']) }}" alt="Foto Presensi Pulang" style="width:40px; height:40px; object-fit:cover; border-radius:4px;">
-                        @else
-                            <span style="color:#999;">-</span>
+                                @if($miripFoto)
+                                    <div style="margin-top:3px;"><span class="badge" style="background:#ffebee; color:#c62828;">&#9888; Mirip Foto Lama</span></div>
+                                @endif
+                            @else
+                                <span style="color:#999;">-</span>
+                            @endif
+                        </td>
+                        {{-- Menampilkan lokasi: label Lokasi Streetmaps (tautan ke peta) beserta Lat dan Long. --}}
+                        <td class="lokasi">
+                            @if($lat && $lng)
+                                <a href="https://www.google.com/maps?q={{ $lat }},{{ $lng }}">Lokasi Streetmaps</a><br>
+                                Lat: {{ $lat }}<br>
+                                Long: {{ $lng }}
+                            @else
+                                Lokasi tidak tercatat
+                            @endif
+                        </td>
+                        {{-- Menampilkan Status final dan Keterangan final presensi (digabung untuk dua baris) hanya pada baris pertama. --}}
+                        @if($loop->first)
+                            <td rowspan="2">
+                                <span class="badge" style="background:{{ $row['status_bg'] ?? '#eee' }}; color:{{ $row['status_text'] ?? '#333' }};">{{ $row['status_label'] }}</span>
+                            </td>
+                            <td rowspan="2">{{ $row['keterangan'] }}</td>
                         @endif
-                    </td>
-                    <td>{{ $p->foto_pulang ? $row['sumber_foto_pulang'] : '-' }}</td>
-                    <td style="text-align:left;">
-                        @if($p->latitude_pulang && $p->longitude_pulang)
-                            Lat: {{ $p->latitude_pulang }}, Long: {{ $p->longitude_pulang }}
-                        @else
-                            -
-                        @endif
-                    </td>
-                    <td>
-                        @php($k = collect($keteranganKode)->first(fn ($kk) => $kk['kode'] === $row['status_kode']))
-                        <span style="display:inline-block; padding:2px 8px; border-radius:999px; font-weight:600; background:{{ $k['bg'] ?? '#eee' }}; color:{{ $k['text'] ?? '#333' }};">
-                            {{ $row['status_label'] }}
-                        </span>
-                    </td>
-                </tr>
-            {{-- Menampilkan pesan ketika data riwayat presensi tidak tersedia. --}}
-            @empty
-                <tr><td colspan="12">Tidak ada riwayat presensi</td></tr>
-            @endforelse
-        </tbody>
+                    </tr>
+                @endforeach
+                @endif
+            </tbody>
+        {{-- Menampilkan pesan ketika data riwayat presensi tidak tersedia. --}}
+        @empty
+            <tbody><tr><td colspan="10">Tidak ada riwayat presensi</td></tr></tbody>
+        @endforelse
     </table>
     @endif
 
     {{-- Menampilkan tampilan khusus berdasarkan kondisi jenis rekap yang mencakup Lembur. --}}
     @if(in_array($jenisRekap, ['lembur', 'semua'], true))
-    <h2 style="font-size: 13px; margin: 20px 0 0;">Rekap Lembur</h2>
-    {{-- Menampilkan daftar rekap lembur karyawan dalam bentuk tabel cetak, kolomnya disusun sama persis dengan tabel Rekap Lembur versi web (termasuk kolom Alasan Lembur). --}}
-    <table>
+    <h2 class="judul">Rekap Lembur</h2>
+    <p class="periode">Menampilkan {{ $judulPeriode }}</p>
+    {{-- Menampilkan daftar rekap lembur karyawan dalam bentuk tabel cetak, kolomnya disusun sama persis dengan tabel Rekap Lembur di halaman detail:
+         No | Tanggal | Jam Masuk | Jam Pulang | Shift (nama + jam shift) | Mulai Lembur | Selesai Lembur | Total Lembur | Alasan Lembur. --}}
+    <table class="web">
         <thead>
             <tr>
-                <th>No</th>
+                <th style="width:28px;">No</th>
                 <th>Tanggal</th>
+                <th>Jam Masuk</th>
+                <th>Jam Pulang</th>
                 <th>Shift</th>
                 <th>Mulai Lembur</th>
                 <th>Selesai Lembur</th>
@@ -203,16 +263,18 @@
             @forelse($lemburData as $i => $row)
                 <tr>
                     <td>{{ $i + 1 }}</td>
-                    <td>{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
-                    <td style="text-align:left;">{{ $row['shift'] }}</td>
+                    <td style="white-space:nowrap;">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
+                    <td>{{ $row['jam_masuk']?->format('H:i') ?? '-' }}</td>
+                    <td>{{ $row['jam_pulang']?->format('H:i') ?? '-' }}</td>
+                    <td>{{ $row['shift'] }}</td>
                     <td>{{ $row['mulai_lembur'] ?? '-' }}</td>
                     <td>{{ $row['selesai_lembur'] ?? '-' }}</td>
-                    <td>{{ $row['total_jam_lembur'] ?? '-' }}</td>
-                    <td style="text-align:left;">{{ $row['alasan_lembur'] ?? '-' }}</td>
+                    <td class="total">{{ $row['total_jam_lembur'] ?? '-' }}</td>
+                    <td>{{ $row['alasan_lembur'] ?? '-' }}</td>
                 </tr>
             {{-- Menampilkan pesan ketika data rekap lembur tidak tersedia. --}}
             @empty
-                <tr><td colspan="7">Tidak ada data lembur</td></tr>
+                <tr><td colspan="9" style="text-align:center;">Tidak ada data lembur</td></tr>
             @endforelse
         </tbody>
     </table>

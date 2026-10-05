@@ -1,15 +1,107 @@
 // Digunakan untuk menampung seluruh komponen Alpine yang khusus dipakai pada form-form terkait presensi (izin, hari libur, jam berjalan, lokasi radius, dan presensi masuk/pulang).
 document.addEventListener('alpine:init', () => {
     // Digunakan untuk mengelola form Pengajuan Izin: menghitung jumlah hari secara langsung dari tanggal mulai/selesai, menampilkan/menyembunyikan kolom jam mulai/selesai sesuai Durasi, dan mengembalikan Durasi ke "Hari" bila Jenis diganti ke Cuti.
-    Alpine.data('izinForm', (mulaiAwal = '', selesaiAwal = '', jenisAwal = '', durasiAwal = '') => ({
+    Alpine.data('izinForm', (mulaiAwal = '', selesaiAwal = '', jenisAwal = '', durasiAwal = '', buktiLamaJumlah = 0, hapusLamaAwal = [], batasPerFile = 5 * 1024 * 1024, batasTotal = 15 * 1024 * 1024) => ({
         mulai: mulaiAwal,
         selesai: selesaiAwal,
         jenis: jenisAwal,
         durasi: durasiAwal,
-        buktiNama: '',
-        // Menandai apakah bukti lama (yang sudah tersimpan sebelumnya) ditandai untuk dihapus. Hanya dipakai pada form
-        // Edit Ajuan Izin ketika karyawan mengklik tombol "x" pada bukti lama tanpa memilih file baru.
-        buktiDihapus: false,
+        // Batas bukti: maksimal 3 gambar JPG/PNG per pengajuan, masing-masing maksimal 5MB.
+        maksBukti: 3,
+        // Batas ukuran per gambar dan total unggahan mengikuti konfigurasi server (dikirim dari Blade), supaya tidak ada gambar
+        // yang lolos pengecekan browser tetapi ditolak server.
+        maksUkuranBukti: batasPerFile,
+        maksTotalBukti: batasTotal,
+        // Penanda proses pengecilan gambar sedang berjalan; tombol simpan dinonaktifkan agar form tidak terkirim setengah jadi.
+        memproses: false,
+        // Daftar gambar BARU yang dipilih (objek File), disinkronkan ke <input type="file" multiple> lewat DataTransfer
+        // supaya karyawan bisa menambah gambar satu per satu dan menghapus salah satunya tanpa memilih ulang semuanya.
+        berkas: [],
+        // Pesan kesalahan sisi klien untuk pemilihan bukti (format/ukuran/jumlah); validasi sebenarnya tetap di server.
+        buktiError: '',
+        // Jumlah bukti lama yang sudah tersimpan (hanya form Edit) dan daftar urutan bukti lama yang ditandai untuk dihapus.
+        buktiLamaJumlah: buktiLamaJumlah,
+        hapusLama: Array.isArray(hapusLamaAwal) ? [...hapusLamaAwal] : [],
+        // Menghitung sisa slot gambar: batas maksimal dikurangi bukti lama yang dipertahankan dan gambar baru yang dipilih.
+        get sisaSlotBukti() {
+            return this.maksBukti - (this.buktiLamaJumlah - this.hapusLama.length) - this.berkas.length;
+        },
+        // Menambahkan gambar yang baru dipilih ke daftar (hanya JPG/PNG, tanpa duplikat, dan tidak melebihi sisa slot). Gambar
+        // yang besar dikecilkan dulu di browser (foto HP umumnya 3-8MB) agar muat dalam batas server dan unggahan lebih cepat.
+        async tambahBukti(event) {
+            this.buktiError = '';
+            this.memproses = true;
+            const dipilih = Array.from(event.target.files);
+            try {
+                for (const f of dipilih) {
+                    const gambarValid = ['image/jpeg', 'image/png'].includes(f.type) || /\.(jpe?g|png)$/i.test(f.name);
+                    if (!gambarValid) { this.buktiError = 'Bukti hanya boleh berformat gambar JPG atau PNG.'; continue; }
+                    if (this.berkas.some(b => b.__asal === f.name + f.size + f.lastModified)) continue;
+                    if (this.sisaSlotBukti <= 0) { this.buktiError = 'Bukti maksimal ' + this.maksBukti + ' gambar.'; break; }
+                    const hasil = await this.kecilkanGambar(f);
+                    if (hasil.size > this.maksUkuranBukti) { this.buktiError = 'Gambar terlalu besar (maksimal ' + this.formatUkuran(this.maksUkuranBukti) + ' per gambar): ' + f.name; continue; }
+                    const totalBaru = this.berkas.reduce((n, b) => n + b.size, 0) + hasil.size;
+                    if (totalBaru > this.maksTotalBukti) { this.buktiError = 'Total ukuran gambar terlalu besar (maksimal ' + this.formatUkuran(this.maksTotalBukti) + '). Kurangi jumlah gambar.'; continue; }
+                    this.berkas.push(hasil);
+                }
+            } finally {
+                this.memproses = false;
+                this.sinkronkanBukti();
+            }
+        },
+        // Mengecilkan gambar (sisi terpanjang maks 1600px, JPEG) hingga di bawah batas ukuran per gambar. Gambar yang sudah kecil
+        // dibiarkan apa adanya. Bila gambar tidak bisa diproses di browser, file asli dikembalikan dan diperiksa batas ukurannya.
+        async kecilkanGambar(file) {
+            const target = Math.min(this.maksUkuranBukti * 0.9, 2.5 * 1024 * 1024);
+            const tandai = (berkas) => { berkas.__asal = file.name + file.size + file.lastModified; return berkas; };
+            if (file.size <= Math.min(target, 800 * 1024)) return tandai(file);
+            try {
+                const bmp = await createImageBitmap(file);
+                let skala = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+                let mutu = 0.82;
+                let blob = null;
+                for (let percobaan = 0; percobaan < 8; percobaan++) {
+                    const kanvas = document.createElement('canvas');
+                    kanvas.width = Math.max(1, Math.round(bmp.width * skala));
+                    kanvas.height = Math.max(1, Math.round(bmp.height * skala));
+                    const ctx = kanvas.getContext('2d');
+                    ctx.fillStyle = '#fff';
+                    ctx.fillRect(0, 0, kanvas.width, kanvas.height);
+                    ctx.drawImage(bmp, 0, 0, kanvas.width, kanvas.height);
+                    blob = await new Promise(res => kanvas.toBlob(res, 'image/jpeg', mutu));
+                    if (blob && blob.size <= target) break;
+                    mutu = Math.max(0.45, mutu - 0.1);
+                    skala *= 0.85;
+                }
+                bmp.close?.();
+                if (!blob || blob.size >= file.size) return tandai(file);
+                const nama = file.name.replace(/\.[^.]+$/, '') + '.jpg';
+                return tandai(new File([blob], nama, { type: 'image/jpeg', lastModified: file.lastModified }));
+            } catch (e) {
+                return tandai(file);
+            }
+        },
+        // Memformat ukuran byte menjadi teks MB/KB yang mudah dibaca.
+        formatUkuran(byte) {
+            return byte >= 1048576 ? (Math.round(byte / 104857.6) / 10) + 'MB' : Math.round(byte / 1024) + 'KB';
+        },
+        // Menghapus satu gambar baru dari daftar pilihan.
+        hapusBerkas(index) {
+            this.berkas.splice(index, 1);
+            this.buktiError = '';
+            this.sinkronkanBukti();
+        },
+        // Menandai/membatalkan penandaan bukti lama untuk dihapus saat disimpan (hanya form Edit).
+        toggleHapusLama(index) {
+            this.hapusLama = this.hapusLama.includes(index) ? this.hapusLama.filter(i => i !== index) : [...this.hapusLama, index];
+            this.buktiError = '';
+        },
+        // Menyalin daftar gambar terpilih ke input file asli agar ikut terkirim saat form disubmit.
+        sinkronkanBukti() {
+            const dt = new DataTransfer();
+            this.berkas.forEach(f => dt.items.add(f));
+            this.$refs.buktiInput.files = dt.files;
+        },
         // Menghitung jumlah hari pengajuan berdasarkan selisih tanggal mulai dan tanggal selesai yang dipilih pengguna.
         get jumlahHari() {
             // Memastikan tanggal mulai dan tanggal selesai sudah terisi sebelum jumlah hari dihitung.

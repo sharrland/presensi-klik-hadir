@@ -215,6 +215,10 @@ class DashboardController extends Controller
             $detail->getCollection()->each(fn (Presensi $p) => $this->hitungStatusTampilanDetail($p, $liburMendadakCache));
         }
 
+        // Menandai Jam Pulang "(Awal)" hanya untuk baris yang tampil pada halaman ini (bukan seluruh kandidat pencarian),
+        // memakai aturan terpusat PresensiService::pulangAwal() termasuk kasus pulang sebelum jam selesai lembur disetujui.
+        $detail->getCollection()->each(fn (Presensi $p) => $p->pulang_awal = $this->presensiService->pulangAwal($p));
+
         return view('dashboard.dashboard', [
             'tahun' => $tahun,
             'bulan' => $bulan,
@@ -371,6 +375,18 @@ class DashboardController extends Controller
             ->when($bulan, fn ($q) => $q->whereMonth('tanggal', $bulan))
             ->get();
 
+        // Mengambil tanggal pengajuan Izin/Sakit berdurasi "Jam" yang disetujui pada periode ini (key "idKaryawan|Y-m-d"),
+        // agar baris "jaga-jaga"-nya tidak dihitung sebagai Izin/Sakit sehari penuh (lihat PresensiService::barisJagaJagaIzinJam()).
+        $izinJamPeriode = Izin::whereIn('jenis', ['Izin', 'Sakit'])
+            ->where('durasi', 'Jam')
+            ->where('status', 'Disetujui')
+            ->whereYear('tanggal_mulai', $tahun)
+            ->when($bulan, fn ($q) => $q->whereMonth('tanggal_mulai', $bulan))
+            ->get(['id_karyawan', 'tanggal_mulai'])
+            ->mapWithKeys(fn (Izin $i) => [$i->id_karyawan . '|' . $i->tanggal_mulai->toDateString() => true])
+            ->all();
+        $liburMendadakCache = [];
+
         $status = self::STATUS_KOSONG;
         $jumlahUnit = $bulan ? Carbon::create($tahun, $bulan, 1)->daysInMonth : 12;
         $tally = [];
@@ -383,6 +399,23 @@ class DashboardController extends Controller
         // Menghitung status efektif setiap baris presensi (bukan kolom status mentah), agar baris Hadir/Terlambat tanpa presensi pulang setelah shift berakhir ikut terhitung sebagai Tidak Presensi, konsisten dengan Riwayat dan Rekap Presensi.
         foreach ($presensi as $p) {
             $unit = $bulan ? $p->tanggal->day : $p->tanggal->month;
+
+            // Baris "jaga-jaga" Izin/Sakit berdurasi "Jam" mengikuti status presensi final: dihitung Tidak Presensi
+            // (Alpha) bila tidak presensi masuk sampai shift berakhir, dan TIDAK dihitung apa pun selama presensi
+            // belum berjalan/masih berjalan sesuai shift (bukan Izin/Sakit sehari penuh).
+            $tglPresensi = $p->tanggal->toDateString();
+            $adaIzinJam = isset($izinJamPeriode[$p->id_karyawan . '|' . $tglPresensi]) ? [$tglPresensi => true] : [];
+            if ($this->presensiService->barisJagaJagaIzinJam($p, $adaIzinJam)) {
+                $libur = $this->muatLiburMendadak($p->karyawan, $liburMendadakCache)['libur'];
+                $bukanLibur = $p->jam_pulang !== null || ! HariLibur::cariCocokDenganTanggal($p->tanggal, $libur);
+                if ($bukanLibur && $this->presensiService->statusFinalBarisJagaJaga($p, $p->karyawan) === 'Alpha') {
+                    $status['Alpha']++;
+                    $tally[$unit]['Alpha']++;
+                }
+                $presensiIndex[$p->id_karyawan . '|' . $tglPresensi] = $p;
+
+                continue;
+            }
 
             $statusEfektif = $this->presensiService->statusTampilan($p)['status'];
 

@@ -96,53 +96,16 @@
             </div>
         </div>
 
-        {{-- Menampilkan alasan, bukti, dan status pengajuan. --}}
+        {{-- Menampilkan bukti, alasan, dan status pengajuan (urutan: Bukti, Alasan, Status). --}}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5">
+            <div>
+                <p class="text-caption text-on-surface-variant mb-1">Bukti (Foto)</p>
+                {{-- Menampilkan daftar bukti (maksimal 3 gambar) beserta pratinjau dan unduhannya. --}}
+                @include('izin.partials.daftar-bukti', ['izin' => $item])
+            </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Alasan</p>
                 <p class="text-body-md font-semibold">{{ $item->alasan ?? '-' }}</p>
-            </div>
-            <div>
-                <p class="text-caption text-on-surface-variant mb-1">Bukti (Foto/File)</p>
-                {{-- Menampilkan pratinjau bukti ketika data bukti tersedia. --}}
-                @if($item->bukti)
-                    @php
-                        $namaBukti = $item->namaBuktiFile();
-                        $isGambarBukti = in_array(strtolower(pathinfo($namaBukti, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png']);
-                    @endphp
-                    <div x-data="{ previewBukti: false }" class="flex items-center gap-3">
-                        <button type="button" @click="previewBukti = true" title="Lihat bukti"
-                            class="inline-flex items-center gap-1.5 min-w-0 text-body-md font-semibold text-primary hover:underline text-left break-all">
-                            <span class="material-symbols-outlined text-lg shrink-0">{{ $isGambarBukti ? 'image' : 'description' }}</span>
-                            <span class="truncate">{{ $namaBukti }}</span>
-                        </button>
-                        <a href="{{ route('izin.bukti.unduh', $item) }}" title="Unduh bukti"
-                            class="shrink-0 text-primary hover:text-primary/80">
-                            <span class="material-symbols-outlined text-lg">download</span>
-                        </a>
-
-                        {{-- Menampilkan modal untuk pratinjau gambar/file bukti pengajuan. --}}
-                        <div x-show="previewBukti" x-cloak @keydown.escape.window="previewBukti = false" @click.self="previewBukti = false"
-                            class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                            <div class="bg-surface-container-lowest rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-auto p-4 relative">
-                                <div class="flex items-center justify-between gap-4 mb-3">
-                                    <p class="text-body-md font-semibold break-all">{{ $namaBukti }}</p>
-                                    <button type="button" @click="previewBukti = false" title="Tutup"
-                                        class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
-                                        <span class="material-symbols-outlined">close</span>
-                                    </button>
-                                </div>
-                                @if($isGambarBukti)
-                                    <img src="{{ route('izin.bukti', $item) }}" alt="{{ $namaBukti }}" class="w-full h-auto rounded-xl">
-                                @else
-                                    <iframe src="{{ route('izin.bukti', $item) }}" title="{{ $namaBukti }}" class="w-full h-[75vh] rounded-xl border border-outline-variant/30"></iframe>
-                                @endif
-                            </div>
-                        </div>
-                    </div>
-                @else
-                    <p class="text-body-md font-semibold text-on-surface-variant">Tidak ada bukti dilampirkan</p>
-                @endif
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Status</p>

@@ -9,7 +9,7 @@
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8">
     {{-- Menyediakan input untuk proses pengajuan izin/sakit/cuti baru. --}}
     <form method="POST" action="{{ route('izin.store') }}" enctype="multipart/form-data"
-        x-data="izinForm('{{ old('tanggal_mulai') }}', '{{ old('tanggal_selesai') }}', '{{ old('jenis') }}', '{{ old('durasi') }}')">
+        x-data="izinForm('{{ old('tanggal_mulai') }}', '{{ old('tanggal_selesai') }}', '{{ old('jenis') }}', '{{ old('durasi') }}', 0, [], {{ \App\Models\Izin::batasUnggahBukti()['per_file'] }}, {{ \App\Models\Izin::batasUnggahBukti()['total'] }})">
         @csrf
         <div class="space-y-5">
             {{-- Menyediakan input jenis ajuan dan durasi izin. --}}
@@ -77,28 +77,47 @@
                 </div>
             </div>
 
-            {{-- Menyediakan input unggah bukti pendukung pengajuan. Tombol "Choose File", nama file yang dipilih, dan tombol hapus
-                 ditampilkan SEJAJAR (satu baris) di dalam satu kotak form bukti yang sama. Tombol dibuat kustom (bukan mengandalkan
-                 gaya default browser pada input file) supaya tampilannya konsisten sejajar di semua browser. --}}
+            {{-- Menyediakan input unggah bukti pendukung pengajuan: hanya gambar JPG/PNG, maksimal 3 gambar (masing-masing maks 5MB).
+                 Gambar dapat ditambahkan satu per satu atau sekaligus, dan tiap gambar dapat dihapus dari daftar sebelum dikirim.
+                 Tombol dibuat kustom (bukan mengandalkan gaya default browser pada input file) supaya tampilannya konsisten. --}}
             <div>
-                <label class="block text-body-md font-semibold mb-1.5">Bukti (Foto/File)</label>
-                <div class="flex items-center gap-2 px-2.5 py-2 rounded-lg border border-outline-variant bg-surface-container-lowest @error('bukti') border-error @enderror">
-                    <button type="button" @click="$refs.buktiInput.click()"
-                        class="shrink-0 px-3 py-1.5 rounded-md bg-primary-container text-on-primary-container text-body-md font-semibold hover:shadow-sm transition-all">
-                        Choose File
-                    </button>
-                    <span class="flex-1 min-w-0 truncate text-body-md" :class="buktiNama ? 'text-on-surface' : 'text-on-surface-variant'"
-                        x-text="buktiNama || 'Belum ada file dipilih'"></span>
-                    <input type="file" name="bukti" x-ref="buktiInput" accept=".jpg,.jpeg,.png,.pdf"
-                        @change="buktiNama = $event.target.files[0]?.name || ''" class="hidden">
-                    <button type="button" x-show="buktiNama" x-cloak title="Hapus file"
-                        @click="buktiNama = ''; $refs.buktiInput.value = ''"
-                        class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant hover:bg-error-container hover:text-error hover:border-error transition-all">
-                        <span class="material-symbols-outlined text-lg">close</span>
-                    </button>
+                <label class="block text-body-md font-semibold mb-1.5">Bukti (Foto)</label>
+                <div class="rounded-lg border border-outline-variant bg-surface-container-lowest p-2.5 space-y-2 @error('bukti') border-error @enderror @error('bukti.*') border-error @enderror">
+                    <div class="flex items-center gap-2">
+                        <button type="button" @click="$refs.buktiInput.click()" :disabled="sisaSlotBukti <= 0 || memproses"
+                            :class="sisaSlotBukti <= 0 ? 'opacity-50 cursor-not-allowed' : 'hover:shadow-sm'"
+                            class="shrink-0 px-3 py-1.5 rounded-md bg-primary-container text-on-primary-container text-body-md font-semibold transition-all">
+                            Pilih Gambar
+                        </button>
+                        <span class="flex-1 min-w-0 truncate text-body-md text-on-surface-variant"
+                            x-text="memproses ? 'Memproses gambar...' : (berkas.length ? (berkas.length + ' dari ' + maksBukti + ' gambar dipilih') : 'Belum ada gambar dipilih')"></span>
+                    </div>
+                    <input type="file" name="bukti[]" x-ref="buktiInput" accept=".jpg,.jpeg,.png,image/jpeg,image/png" multiple
+                        @change="tambahBukti($event)" class="hidden">
+                    {{-- Daftar gambar yang dipilih ditampilkan di bawah tombol "Pilih Gambar"; disembunyikan saat kosong. --}}
+                    <div class="space-y-2" x-show="berkas.length > 0" x-cloak>
+                        <template x-for="(f, i) in berkas" :key="f.__asal || (f.name + f.size)">
+                            <div class="flex items-center gap-2 px-2 py-1.5 rounded-md bg-surface-container-low">
+                                <span class="material-symbols-outlined text-lg shrink-0 text-on-surface-variant">image</span>
+                                <span class="flex-1 min-w-0 truncate text-body-md" x-text="f.name"></span>
+                                <button type="button" title="Hapus gambar" @click="hapusBerkas(i)"
+                                    class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant hover:bg-error-container hover:text-error hover:border-error transition-all">
+                                    <span class="material-symbols-outlined text-lg">close</span>
+                                </button>
+                            </div>
+                        </template>
+                    </div>
                 </div>
-                <p class="text-caption text-on-surface-variant mt-1">Format JPG, PNG, atau PDF, maksimal 5MB.</p>
+                <p class="text-caption text-on-surface-variant mt-1">Format gambar JPG atau PNG, maksimal 3 gambar, masing-masing maksimal <span x-text="formatUkuran(maksUkuranBukti)"></span>. Gambar besar dikecilkan otomatis.</p>
+                <p class="text-caption text-error mt-1" x-show="buktiError" x-cloak x-text="buktiError"></p>
+                {{-- Menampilkan pesan bila unggahan sebelumnya ditolak server karena total ukurannya melebihi batas (lihat Handler PostTooLargeException). --}}
+                @if(request()->boolean('gagal_unggah'))
+                    <p class="text-caption text-error mt-1">Ukuran total gambar yang diunggah terlalu besar untuk server ini. Kecilkan ukuran gambar atau kurangi jumlahnya lalu coba lagi.</p>
+                @endif
                 @error('bukti')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
+                @foreach(collect($errors->get('bukti.*'))->flatten()->unique() as $pesan)
+                    <p class="text-caption text-error mt-1">{{ $pesan }}</p>
+                @endforeach
             </div>
 
             {{-- Menyediakan input alasan pengajuan izin/sakit/cuti. --}}
@@ -111,7 +130,7 @@
         {{-- Menampilkan tombol/aksi untuk membatalkan atau mengirim pengajuan. --}}
         <div class="flex items-center justify-end gap-3 mt-6 pt-6 border-t border-outline-variant/20">
             <a href="{{ route('izin.index') }}" class="border border-outline-variant text-secondary font-semibold px-6 py-2.5 rounded-lg hover:bg-surface-container-low transition-all">Batal</a>
-            <button type="submit" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Kirim Pengajuan</button>
+            <button type="submit" :disabled="memproses" :class="memproses ? 'opacity-60 cursor-wait' : ''" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Kirim Pengajuan</button>
         </div>
     </form>
 </div>

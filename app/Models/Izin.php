@@ -40,15 +40,97 @@ class Izin extends Model
         return $this->belongsTo(Shift::class, 'id_shift', 'id_shift');
     }
 
-    // Menampilkan nama asli file bukti berdasarkan kolom bukti_nama_file, dengan fallback ke nama file penyimpanan untuk data lama yang belum memiliki kolom tsb.
-    public function namaBuktiFile(): ?string
+    // Jumlah maksimal gambar bukti yang boleh dilampirkan pada satu pengajuan.
+    public const MAKS_BUKTI = 3;
+
+    // Mengubah nilai ukuran php.ini (mis. "2M", "8M", "128K", "1G") menjadi jumlah byte; nilai kosong/-1 dianggap tanpa batas (0).
+    private static function iniKeByte(string|false $nilai): int
     {
-        // Memastikan file bukti tersedia sebelum menentukan nama tampilannya.
-        if (! $this->bukti) {
-            return null;
+        $nilai = trim((string) $nilai);
+        if ($nilai === '' || $nilai === '-1') {
+            return 0;
         }
 
-        return $this->bukti_nama_file ?: basename($this->bukti);
+        $angka = (int) $nilai;
+
+        return match (strtolower(substr($nilai, -1))) {
+            'g' => $angka * 1024 ** 3,
+            'm' => $angka * 1024 ** 2,
+            'k' => $angka * 1024,
+            default => $angka,
+        };
+    }
+
+    // Menghitung batas unggah bukti yang BENAR-BENAR berlaku di server ini: ukuran per gambar (paling kecil antara aturan
+    // aplikasi 5MB dan upload_max_filesize PHP) serta total ukuran seluruh unggahan (80% post_max_size PHP). Dipakai form
+    // agar gambar dikecilkan/ditolak di browser sebelum dikirim, bukan gagal di server dengan pesan yang membingungkan.
+    public static function batasUnggahBukti(): array
+    {
+        $perFile = 5 * 1024 * 1024;
+        $uploadMax = self::iniKeByte(ini_get('upload_max_filesize'));
+        if ($uploadMax > 0) {
+            $perFile = min($perFile, $uploadMax);
+        }
+
+        $postMax = self::iniKeByte(ini_get('post_max_size'));
+        $total = $postMax > 0 ? (int) floor($postMax * 0.8) : $perFile * self::MAKS_BUKTI;
+
+        return ['per_file' => $perFile, 'total' => max($total, $perFile)];
+    }
+
+    // Mengubah isi kolom bukti/bukti_nama_file menjadi array. Format baru berupa JSON array; data lama berupa satu
+    // string polos (path/nama satu file) tetap dibaca sebagai array berisi satu elemen.
+    private static function uraiDaftar(?string $nilai): array
+    {
+        if ($nilai === null || $nilai === '') {
+            return [];
+        }
+
+        if (str_starts_with($nilai, '[')) {
+            $hasil = json_decode($nilai, true);
+
+            return is_array($hasil) ? array_values(array_filter($hasil, 'is_string')) : [];
+        }
+
+        return [$nilai];
+    }
+
+    // Mengubah array path/nama file menjadi nilai kolom: null bila kosong (agar pengecekan "ada bukti" tetap akurat), selain itu JSON array.
+    public static function susunDaftar(array $daftar): ?string
+    {
+        $daftar = array_values($daftar);
+
+        return $daftar === [] ? null : json_encode($daftar, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+    }
+
+    // Mengambil seluruh bukti pengajuan sebagai daftar berurutan, masing-masing berisi path penyimpanan, nama asli
+    // file, dan penanda apakah berupa gambar. Bukti lama berformat PDF (dari sebelum fitur ini) tetap terbaca.
+    public function daftarBukti(): array
+    {
+        $path = self::uraiDaftar($this->bukti);
+        $nama = self::uraiDaftar($this->bukti_nama_file);
+
+        return array_map(function (string $p, int $i) use ($nama) {
+            $namaFile = ($nama[$i] ?? '') !== '' ? $nama[$i] : basename($p);
+
+            return [
+                'path' => $p,
+                'nama' => $namaFile,
+                'gambar' => in_array(strtolower(pathinfo($p, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png'], true),
+            ];
+        }, $path, array_keys($path));
+    }
+
+    // Menentukan apakah pengajuan ini memiliki minimal satu bukti.
+    public function punyaBukti(): bool
+    {
+        return self::uraiDaftar($this->bukti) !== [];
+    }
+
+    // Menampilkan nama asli file bukti pertama (dipertahankan agar pemanggil lama tetap berfungsi).
+    public function namaBuktiFile(): ?string
+    {
+        return $this->daftarBukti()[0]['nama'] ?? null;
     }
 
     // Menentukan apakah pengajuan Lembur ini sudah melewati 24 jam sejak tanggal kejadiannya (tanggal

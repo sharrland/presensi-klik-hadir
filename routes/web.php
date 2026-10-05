@@ -127,8 +127,9 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
     // asset('storage/...')) supaya tidak bergantung pada symlink
     // public/storage. izin.bukti = preview inline (dipakai modal),
     // izin.bukti.unduh = paksa download dengan nama file asli. Lihat FileController.
-    Route::get('/izin/{izin}/bukti', [FileController::class, 'bukti'])->name('izin.bukti');
-    Route::get('/izin/{izin}/bukti/unduh', [FileController::class, 'buktiUnduh'])->name('izin.bukti.unduh');
+    // Satu pengajuan boleh memiliki hingga 3 bukti; {urutan} (mulai 0, opsional) memilih bukti yang dibuka/diunduh.
+    Route::get('/izin/{izin}/bukti/unduh/{urutan?}', [FileController::class, 'buktiUnduh'])->whereNumber('urutan')->name('izin.bukti.unduh');
+    Route::get('/izin/{izin}/bukti/{urutan?}', [FileController::class, 'bukti'])->whereNumber('urutan')->name('izin.bukti');
 
     // Membatasi akses menu Laporan (rekap presensi, cetak, dan ekspor) hanya untuk role admin.
     Route::middleware('role:admin')->controller(LaporanController::class)->prefix('laporan')->name('laporan.')->group(function () {

@@ -13,7 +13,7 @@
             </a>
             {{-- Tombol Cetak/PDF memuat halaman cetak ke dalam iframe tersembunyi lalu langsung memicu dialog Print
                  bawaan browser, sehingga pengguna tetap berada di halaman ini (tidak pindah ke tab/halaman baru). --}}
-            <button type="button" onclick="cetakPdfRekapDetail('{{ route('laporan.rekap.detail.print', ['karyawan' => $karyawan->id_karyawan, 'jenis_rekap' => $jenisRekap, 'tahun' => $tahun ?? 'semua', 'bulan' => $bulan ?? 'semua']) }}')"
+            <button type="button" onclick="cetakPdfRekapDetail('{{ route('laporan.rekap.detail.print', ['karyawan' => $karyawan->id_karyawan, 'jenis_rekap' => $jenisRekap, 'tahun' => $tahun ?? 'semua', 'bulan' => $bulan ?? 'semua', 'sort_riwayat' => request('sort_riwayat'), 'dir_riwayat' => request('dir_riwayat')]) }}')"
                 class="bg-primary-container text-on-primary-container font-semibold px-4 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
                 <span class="material-symbols-outlined text-lg">print</span> Cetak / PDF
             </button>
@@ -134,9 +134,9 @@
 
     {{-- Menampilkan daftar riwayat presensi harian karyawan beserta bukti foto, sumber foto, dan lokasi tercatat masuk/pulang. --}}
     <div class="overflow-x-auto">
-        {{-- Susunan kolom mengikuti format tabel Riwayat Presensi: NO | TANGGAL | SHIFT | JENIS | FOTO | SUMBER FOTO | LOKASI | STATUS | KETERANGAN.
-             Setiap tanggal tampil dua baris (MASUK dan PULANG); kolom No, Tanggal, dan Shift digabung (rowspan=2).
-             Peringatan "Mirip Foto Lama" (pHash) ditampilkan di kolom Sumber Foto, bukan di kolom Foto. --}}
+        {{-- Susunan kolom: NO | TANGGAL | SHIFT | JENIS | JAM | FOTO | SUMBER FOTO | LOKASI | STATUS | KETERANGAN.
+             Setiap tanggal tampil dua baris (Masuk dan Pulang); kolom No, Tanggal, Shift, Status, dan Keterangan digabung (rowspan=2).
+             Format tanggal sama dengan tabel Rekap Lembur (d M Y). Peringatan "Mirip Foto Lama" (pHash) ditampilkan di kolom Sumber Foto. --}}
         <table class="w-full text-left border-collapse border border-outline-variant/40">
             <thead>
                 <tr class="bg-surface-container-low/50">
@@ -144,6 +144,7 @@
                     <x-sortable-th field="tanggal" label="Tanggal" align="center" sort-param="sort_riwayat" dir-param="dir_riwayat" />
                     <x-sortable-th field="shift" label="Shift" align="center" sort-param="sort_riwayat" dir-param="dir_riwayat" />
                     <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Jenis</th>
+                    <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Jam</th>
                     <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Foto</th>
                     <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Sumber Foto</th>
                     <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Lokasi</th>
@@ -154,7 +155,70 @@
             <tbody>
                 @forelse($riwayatData as $row)
                     @php $p = $row['presensi']; @endphp
-                    {{-- Menampilkan dua baris (MASUK lalu PULANG) untuk satu data presensi. --}}
+                    {{-- Menampilkan satu baris "Pengajuan" (Izin/Sakit/Cuti sehari penuh) berisi bukti foto dan alasan pengajuan,
+                         atau dua baris (Presensi Masuk lalu Presensi Pulang) untuk presensi biasa. --}}
+                    @if($row['tipe'] === 'pengajuan')
+                        <tr>
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center text-on-surface-variant">{{ $riwayatData->firstItem() + $loop->index }}</td>
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center whitespace-nowrap">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">
+                                <p>{{ $row['shift_label'] }}</p>
+                                @if($row['shift_jam'])
+                                    <p class="whitespace-nowrap">{{ $row['shift_jam'] }}</p>
+                                @endif
+                            </td>
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center font-semibold">Pengajuan {{ $row['jenis_pengajuan'] }}</td>
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">-</td>
+                            {{-- Menampilkan gambar bukti pengajuan (maksimal 3) atau keterangan bila tidak ada bukti. Cara melihatnya sama seperti
+                                 foto presensi: klik gambar untuk membuka pratinjau ukuran penuh pada modal di halaman yang sama (tidak berpindah
+                                 halaman); tutup lewat tombol x, klik area gelap, atau tombol Esc. --}}
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">
+                                @if(count($row['bukti']) > 0)
+                                    <div class="flex flex-wrap justify-center gap-1.5">
+                                        @foreach($row['bukti'] as $bi => $bukti)
+                                            <div x-data="{ previewFoto: false }" class="flex justify-center">
+                                                <button type="button" @click="previewFoto = true" title="Lihat bukti ukuran penuh: {{ $bukti['nama'] }}" class="block">
+                                                    @if($bukti['gambar'])
+                                                        <img src="{{ route('izin.bukti', [$row['izin'], $bi]) }}" alt="{{ $bukti['nama'] }}" class="w-14 h-14 object-cover rounded-lg border border-outline-variant/30 hover:opacity-90 transition-opacity">
+                                                    @else
+                                                        <span class="inline-flex items-center gap-1 text-caption font-semibold text-primary hover:underline"><span class="material-symbols-outlined text-lg">description</span>{{ $bukti['nama'] }}</span>
+                                                    @endif
+                                                </button>
+                                                <div x-show="previewFoto" x-cloak @keydown.escape.window="previewFoto = false" @click.self="previewFoto = false"
+                                                    class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+                                                    <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative text-left">
+                                                        <div class="flex items-center justify-between gap-4 mb-3">
+                                                            <p class="text-body-md font-semibold">Bukti Pengajuan {{ $row['jenis_pengajuan'] }} - {{ $row['tanggal']->translatedFormat('d M Y') }}</p>
+                                                            <button type="button" @click="previewFoto = false" title="Tutup"
+                                                                class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
+                                                                <span class="material-symbols-outlined">close</span>
+                                                            </button>
+                                                        </div>
+                                                        {{-- Memuat gambar hanya saat modal dibuka agar halaman tidak memuat ulang semua bukti sekaligus. --}}
+                                                        <template x-if="previewFoto">
+                                                            @if($bukti['gambar'])
+                                                                <img src="{{ route('izin.bukti', [$row['izin'], $bi]) }}" alt="{{ $bukti['nama'] }}" class="w-full h-auto rounded-xl">
+                                                            @else
+                                                                <iframe src="{{ route('izin.bukti', [$row['izin'], $bi]) }}" title="{{ $bukti['nama'] }}" class="w-full h-[75vh] rounded-xl border border-outline-variant/30"></iframe>
+                                                            @endif
+                                                        </template>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        @endforeach
+                                    </div>
+                                @else
+                                    <span class="text-on-surface-variant">Tidak ada bukti</span>
+                                @endif
+                            </td>
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">-</td>
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">-</td>
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">
+                                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-caption font-semibold {{ $row['status_kelas'] }}">{{ $row['status_label'] }}</span>
+                            </td>
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">{{ $row['keterangan'] }}</td>
+                        </tr>
+                    @else
                     @foreach(['masuk', 'pulang'] as $jenis)
                         @php
                             $adaFoto = (bool) $p->{'foto_' . $jenis};
@@ -163,14 +227,13 @@
                             $lat = $p->{'latitude_' . $jenis};
                             $lng = $p->{'longitude_' . $jenis};
                             $jam = $row['jam_' . $jenis];
-                            $sisi = $row['sisi'][$jenis];
                             $judulFoto = $jenis === 'masuk' ? 'Foto Presensi Masuk' : 'Foto Presensi Pulang';
                         @endphp
                         <tr>
-                            {{-- Menampilkan No, Tanggal (dd/mm/yy), dan Shift (nama + jam shift) hanya pada baris pertama dengan rowspan=2. --}}
+                            {{-- Menampilkan No, Tanggal (d M Y), dan Shift (nama + jam shift) hanya pada baris pertama dengan rowspan=2. --}}
                             @if($loop->first)
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center text-on-surface-variant">{{ $riwayatData->firstItem() + $loop->parent->index }}</td>
-                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center whitespace-nowrap">{{ $row['tanggal']->format('d/m/y') }}</td>
+                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center whitespace-nowrap">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">
                                     <p>{{ $row['shift_label'] }}</p>
                                     @if($row['shift_jam'])
@@ -178,12 +241,11 @@
                                     @endif
                                 </td>
                             @endif
-                            {{-- Menampilkan jenis presensi beserta jam tercatatnya. --}}
-                            <td class="py-3 px-3 border border-outline-variant/40 text-center">
-                                <p class="font-semibold uppercase">{{ $jenis }}</p>
-                                <p class="text-caption text-on-surface-variant">{{ $jam?->format('H:i') ?? '-' }}</p>
-                            </td>
-                            {{-- Menampilkan foto presensi beserta pratinjau ukuran penuh (tanpa badge; badge ada di kolom Sumber Foto). --}}
+                            {{-- Menampilkan jenis presensi (Masuk/Pulang). --}}
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center font-semibold">Presensi {{ ucfirst($jenis) }}</td>
+                            {{-- Menampilkan jam presensi tercatat pada kolom tersendiri. --}}
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center whitespace-nowrap">{{ $jam?->format('H:i') ?? '-' }}</td>
+                            {{-- Menampilkan foto presensi beserta pratinjau ukuran penuh. --}}
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">
                                 @if($adaFoto)
                                     <div x-data="{ previewFoto: false }" class="flex justify-center">
@@ -235,10 +297,10 @@
                                     <span class="text-on-surface-variant">-</span>
                                 @endif
                             </td>
-                            {{-- Menampilkan lokasi: peta (Streetmaps) beserta Lat dan Long pada dua baris. --}}
+                            {{-- Menampilkan lokasi: label Lokasi Streetmaps, peta, lalu Lat dan Long. --}}
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">
                                 @if($lat && $lng)
-                                    <p class="text-caption font-semibold mb-1">Streetmaps</p>
+                                    <p class="text-caption font-semibold mb-1">Lokasi Streetmaps</p>
                                     <div class="w-36 h-20 mx-auto rounded-lg overflow-hidden border border-outline-variant/30">
                                         <iframe src="https://www.google.com/maps?q={{ $lat }},{{ $lng }}&z=17&output=embed"
                                             width="100%" height="100%" style="border:0;" loading="lazy"
@@ -250,17 +312,19 @@
                                     <p class="text-caption text-on-surface-variant/70">Lokasi tidak tercatat</p>
                                 @endif
                             </td>
-                            {{-- Menampilkan status presensi final untuk sisi ini (dihitung dari kodeHari() yang sama dengan kalender Rekap Bulanan). --}}
-                            <td class="py-3 px-3 border border-outline-variant/40 text-center">
-                                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-caption font-semibold {{ $sisi['kelas'] }}">{{ $sisi['label'] }}</span>
-                            </td>
-                            {{-- Menampilkan keterangan final presensi untuk sisi ini. --}}
-                            <td class="py-3 px-3 border border-outline-variant/40 text-center">{{ $sisi['keterangan'] }}</td>
+                            {{-- Menampilkan Status final dan Keterangan final presensi (satu untuk dua baris, rowspan=2) hanya pada baris pertama. --}}
+                            @if($loop->first)
+                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">
+                                    <span class="inline-flex items-center px-2.5 py-1 rounded-full text-caption font-semibold {{ $row['status_kelas'] }}">{{ $row['status_label'] }}</span>
+                                </td>
+                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">{{ $row['keterangan'] }}</td>
+                            @endif
                         </tr>
                     @endforeach
+                    @endif
                 {{-- Menampilkan tampilan khusus ketika data riwayat presensi tidak tersedia. --}}
                 @empty
-                    <tr><td colspan="9"><x-empty-state icon="event_busy" title="Tidak ada riwayat presensi" /></td></tr>
+                    <tr><td colspan="10"><x-empty-state icon="event_busy" title="Tidak ada riwayat presensi" /></td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -286,6 +350,8 @@
                 <tr class="bg-surface-container-low/50 border-b border-outline-variant/20">
                     <th class="py-4 px-4 font-label-md text-label-md text-secondary uppercase w-14">No</th>
                     <x-sortable-th field="tanggal" label="Tanggal" sort-param="sort_lembur" dir-param="dir_lembur" />
+                    <x-sortable-th field="jam_masuk" label="Jam Masuk" sort-param="sort_lembur" dir-param="dir_lembur" />
+                    <x-sortable-th field="jam_pulang" label="Jam Pulang" sort-param="sort_lembur" dir-param="dir_lembur" />
                     <x-sortable-th field="shift" label="Shift" sort-param="sort_lembur" dir-param="dir_lembur" />
                     <x-sortable-th field="mulai_lembur" label="Mulai Lembur" sort-param="sort_lembur" dir-param="dir_lembur" />
                     <x-sortable-th field="selesai_lembur" label="Selesai Lembur" sort-param="sort_lembur" dir-param="dir_lembur" />
@@ -298,6 +364,8 @@
                     <tr class="hover:bg-surface-container-low/30">
                         <td class="py-3 px-4 text-on-surface-variant">{{ $lemburData->firstItem() + $loop->index }}</td>
                         <td class="py-3 px-4">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
+                        <td class="py-3 px-4">{{ $row['jam_masuk']?->format('H:i') ?? '-' }}</td>
+                        <td class="py-3 px-4">{{ $row['jam_pulang']?->format('H:i') ?? '-' }}</td>
                         <td class="py-3 px-4">{{ $row['shift'] }}</td>
                         <td class="py-3 px-4">{{ $row['mulai_lembur'] ?? '-' }}</td>
                         <td class="py-3 px-4">{{ $row['selesai_lembur'] ?? '-' }}</td>
@@ -306,7 +374,7 @@
                     </tr>
                 {{-- Menampilkan tampilan khusus ketika data lembur tidak tersedia. --}}
                 @empty
-                    <tr><td colspan="7"><x-empty-state icon="schedule" title="Tidak ada data lembur" /></td></tr>
+                    <tr><td colspan="9"><x-empty-state icon="schedule" title="Tidak ada data lembur" /></td></tr>
                 @endforelse
             </tbody>
         </table>

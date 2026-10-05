@@ -75,7 +75,9 @@
                         // Menangani kondisi khusus pengajuan Lembur yang sudah melewati 24 jam dari tanggal
                         // kejadian: karyawan tujuan pengajuan tetap boleh MENOLAK, namun tombol Setujui
                         // disembunyikan karena backend (IzinController::setujui()) akan menolaknya juga.
-                        $lemburKedaluwarsa = $item->jenis === 'Lembur' && $item->lemburKedaluwarsaUntukDisetujui();
+                        // Ikon jam hanya relevan selama pengajuan masih berstatus Menunggu; pengajuan yang sudah
+                        // Disetujui atau Ditolak keputusannya sudah terjawab, sehingga ikon tidak ditampilkan lagi.
+                        $lemburKedaluwarsa = $item->jenis === 'Lembur' && $item->status === 'Menunggu' && $item->lemburKedaluwarsaUntukDisetujui();
                         $bisaTolak = $bisaMemutuskan;
                         $bisaSetujui = $bisaMemutuskan && ! $lemburKedaluwarsa;
                     @endphp

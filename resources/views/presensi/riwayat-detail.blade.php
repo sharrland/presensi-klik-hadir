@@ -70,44 +70,8 @@
                 <p class="text-body-md font-semibold">{{ $izinTerkait->alasan ?? '-' }}</p>
             </div>
             <div>
-                <p class="text-caption text-on-surface-variant mb-1">Bukti (Foto/File)</p>
-                @if($izinTerkait && $izinTerkait->bukti)
-                    @php
-                        $namaBukti = $izinTerkait->namaBuktiFile();
-                        $isGambarBukti = in_array(strtolower(pathinfo($namaBukti, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png']);
-                    @endphp
-                    <div x-data="{ previewBukti: false }" class="flex items-center gap-3">
-                        <button type="button" @click="previewBukti = true" title="Lihat bukti"
-                            class="inline-flex items-center gap-1.5 min-w-0 text-body-md font-semibold text-primary hover:underline text-left break-all">
-                            <span class="material-symbols-outlined text-lg shrink-0">{{ $isGambarBukti ? 'image' : 'description' }}</span>
-                            <span class="truncate">{{ $namaBukti }}</span>
-                        </button>
-                        <a href="{{ route('izin.bukti.unduh', $izinTerkait) }}" title="Unduh bukti"
-                            class="shrink-0 text-primary hover:text-primary/80">
-                            <span class="material-symbols-outlined text-lg">download</span>
-                        </a>
-
-                        <div x-show="previewBukti" x-cloak @keydown.escape.window="previewBukti = false" @click.self="previewBukti = false"
-                            class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                            <div class="bg-surface-container-lowest rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-auto p-4 relative">
-                                <div class="flex items-center justify-between gap-4 mb-3">
-                                    <p class="text-body-md font-semibold break-all">{{ $namaBukti }}</p>
-                                    <button type="button" @click="previewBukti = false" title="Tutup"
-                                        class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
-                                        <span class="material-symbols-outlined">close</span>
-                                    </button>
-                                </div>
-                                @if($isGambarBukti)
-                                    <img src="{{ route('izin.bukti', $izinTerkait) }}" alt="{{ $namaBukti }}" class="w-full h-auto rounded-xl">
-                                @else
-                                    <iframe src="{{ route('izin.bukti', $izinTerkait) }}" title="{{ $namaBukti }}" class="w-full h-[75vh] rounded-xl border border-outline-variant/30"></iframe>
-                                @endif
-                            </div>
-                        </div>
-                    </div>
-                @else
-                    <p class="text-body-md font-semibold text-on-surface-variant">Tidak ada bukti dilampirkan</p>
-                @endif
+                <p class="text-caption text-on-surface-variant mb-1">Bukti (Foto)</p>
+                @include('izin.partials.daftar-bukti', ['izin' => $izinTerkait])
             </div>
             <div></div>
         </div>
@@ -370,44 +334,8 @@
                     <p class="text-body-md font-semibold">{{ $izinTerkait->alasan ?? '-' }}</p>
                 </div>
                 <div>
-                    <p class="text-caption text-on-surface-variant mb-1">Bukti (Foto/File)</p>
-                    @if($izinTerkait && $izinTerkait->bukti)
-                        @php
-                            $namaBuktiSebagianHari = $izinTerkait->namaBuktiFile();
-                            $isGambarBuktiSebagianHari = in_array(strtolower(pathinfo($namaBuktiSebagianHari, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png']);
-                        @endphp
-                        <div x-data="{ previewBuktiSebagianHari: false }" class="flex items-center gap-3">
-                            <button type="button" @click="previewBuktiSebagianHari = true" title="Lihat bukti"
-                                class="inline-flex items-center gap-1.5 min-w-0 text-body-md font-semibold text-primary hover:underline text-left break-all">
-                                <span class="material-symbols-outlined text-lg shrink-0">{{ $isGambarBuktiSebagianHari ? 'image' : 'description' }}</span>
-                                <span class="truncate">{{ $namaBuktiSebagianHari }}</span>
-                            </button>
-                            <a href="{{ route('izin.bukti.unduh', $izinTerkait) }}" title="Unduh bukti"
-                                class="shrink-0 text-primary hover:text-primary/80">
-                                <span class="material-symbols-outlined text-lg">download</span>
-                            </a>
-
-                            <div x-show="previewBuktiSebagianHari" x-cloak @keydown.escape.window="previewBuktiSebagianHari = false" @click.self="previewBuktiSebagianHari = false"
-                                class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                                <div class="bg-surface-container-lowest rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-auto p-4 relative">
-                                    <div class="flex items-center justify-between gap-4 mb-3">
-                                        <p class="text-body-md font-semibold break-all">{{ $namaBuktiSebagianHari }}</p>
-                                        <button type="button" @click="previewBuktiSebagianHari = false" title="Tutup"
-                                            class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
-                                            <span class="material-symbols-outlined">close</span>
-                                        </button>
-                                    </div>
-                                    @if($isGambarBuktiSebagianHari)
-                                        <img src="{{ route('izin.bukti', $izinTerkait) }}" alt="{{ $namaBuktiSebagianHari }}" class="w-full h-auto rounded-xl">
-                                    @else
-                                        <iframe src="{{ route('izin.bukti', $izinTerkait) }}" title="{{ $namaBuktiSebagianHari }}" class="w-full h-[75vh] rounded-xl border border-outline-variant/30"></iframe>
-                                    @endif
-                                </div>
-                            </div>
-                        </div>
-                    @else
-                        <p class="text-body-md font-semibold text-on-surface-variant">Tidak ada bukti dilampirkan</p>
-                    @endif
+                    <p class="text-caption text-on-surface-variant mb-1">Bukti (Foto)</p>
+                    @include('izin.partials.daftar-bukti', ['izin' => $izinTerkait])
                 </div>
             </div>
         @endif

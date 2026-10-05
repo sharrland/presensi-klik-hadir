@@ -208,8 +208,8 @@ class PresensiService
         $libur = HariLibur::cariCocokDenganTanggal($acuan, HariLibur::daftarUntuk($karyawan));
         if ($libur) {
             return $libur->isHariMingguan()
-                ? "Hari ini termasuk jadwal libur mingguan {$libur->jenis_libur}. Anda tidak perlu melakukan presensi."
-                : "Hari ini merupakan hari libur {$libur->jenis_libur}. Anda tidak perlu melakukan presensi.";
+                ? "Hari ini adalah jadwal libur mingguan {$libur->jenis_libur}. Anda tidak perlu melakukan presensi."
+                : "Hari ini adalah hari libur {$libur->jenis_libur}. Anda tidak perlu melakukan presensi.";
         }
 
         // Menangani kondisi pengajuan Izin/Sakit/Cuti berdurasi "Hari" yang sudah disetujui, dengan kalimat
@@ -223,9 +223,9 @@ class PresensiService
             ->first();
 
         return match ($izin?->jenis) {
-            'Sakit' => 'Presensi tidak diperlukan karena Anda sedang dalam masa sakit yang telah disetujui.',
-            'Izin' => 'Presensi tidak diperlukan karena pengajuan izin Anda telah disetujui.',
-            'Cuti' => 'Presensi tidak diperlukan karena Anda sedang dalam masa cuti yang telah disetujui.',
+            'Sakit' => 'Anda sedang dalam masa sakit yang telah disetujui. Presensi tidak diperlukan.',
+            'Izin' => 'Anda sedang dalam masa izin yang telah disetujui. Presensi tidak diperlukan.',
+            'Cuti' => 'Anda sedang dalam masa cuti yang telah disetujui. Presensi tidak diperlukan.',
             default => null,
         };
     }
@@ -493,6 +493,70 @@ class PresensiService
             : $presensi->status;
 
         return ['status' => $status, 'sedang_berlangsung' => $sedangBerlangsung];
+    }
+
+    // Mengambil himpunan tanggal (key "Y-m-d" => true) pengajuan Izin/Sakit berdurasi "Jam" yang sudah Disetujui milik
+    // satu karyawan, dipakai rekap agar tidak perlu query berulang per baris presensi.
+    public function tanggalIzinJamDisetujui(Karyawan $karyawan): array
+    {
+        return Izin::where('id_karyawan', $karyawan->id_karyawan)
+            ->whereIn('jenis', ['Izin', 'Sakit'])
+            ->where('durasi', 'Jam')
+            ->where('status', 'Disetujui')
+            ->get(['tanggal_mulai'])
+            ->mapWithKeys(fn (Izin $i) => [$i->tanggal_mulai->toDateString() => true])
+            ->all();
+    }
+
+    // Menentukan apakah satu baris presensi hanyalah baris "jaga-jaga" dari pengajuan Izin/Sakit berdurasi "Jam"
+    // (status mentah Izin/Sakit, karyawan belum presensi masuk, dan pada tanggal itu ada ajuan jam yang disetujui).
+    // Baris seperti ini BUKAN Izin/Sakit sehari penuh: rekap harus mengikuti status presensi final karyawan.
+    public function barisJagaJagaIzinJam(Presensi $presensi, array $tanggalIzinJam): bool
+    {
+        return in_array($presensi->status, ['Izin', 'Sakit'], true)
+            && $presensi->jam_masuk === null
+            && isset($tanggalIzinJam[$presensi->tanggal->toDateString()]);
+    }
+
+    // Menentukan status presensi final untuk baris jaga-jaga di atas: 'Alpha' (Tidak Presensi) apabila karyawan tidak
+    // presensi masuk sampai shift berakhir (atau hanya presensi pulang), atau null apabila presensi belum berjalan /
+    // masih berjalan sesuai shift sehingga belum ada status final dan belum boleh dihitung sebagai apa pun.
+    public function statusFinalBarisJagaJaga(Presensi $presensi, Karyawan $karyawan): ?string
+    {
+        if ($presensi->jam_pulang !== null) {
+            return 'Alpha';
+        }
+
+        $shift = $presensi->shift ?? $karyawan->shift;
+        $sudahBerakhir = ! $shift || $this->jadwal($shift, $presensi->tanggal)['jam_pulang_target']->isPast();
+
+        return $sudahBerakhir ? 'Alpha' : null;
+    }
+
+    // Menentukan apakah jam pulang tercatat pada satu baris presensi tergolong "Awal" (ditandai pada kolom Jam Pulang
+    // tabel Riwayat Presensi dan Detail Presensi dashboard). Dianggap awal apabila: (1) jam pulang lebih kecil dari jam
+    // pulang shift (tanpa lembur), atau (2) bila ada pengajuan Lembur Disetujui dengan jam selesai terisi pada tanggal
+    // presensi ini, jam pulang tercatat SEBELUM jam selesai lembur tsb (mis. presensi pulang dibuka dalam jendela
+    // buffer_akhir sebelum lembur benar-benar selesai).
+    public function pulangAwal(Presensi $presensi): bool
+    {
+        if (! $presensi->jam_pulang) {
+            return false;
+        }
+
+        // Apabila ada lembur disetujui dengan jam selesai, jam selesai lembur (tanggal+jam lengkap) menjadi acuan
+        // utama: pulang sebelum jam tsb = awal, pulang pada/sesudahnya = tidak awal. Perbandingan lengkap ini juga
+        // mencegah salah tandai pada lembur lintas tengah malam (mis. pulang 00:35 setelah lembur selesai 00:30).
+        $jamSelesaiLembur = $this->jamSelesaiLemburDisetujuiUntuk($presensi);
+        if ($jamSelesaiLembur !== null) {
+            return $presensi->jam_pulang->lessThan($jamSelesaiLembur);
+        }
+
+        // Tanpa lembur: membandingkan dengan jam pulang shift seperti sebelumnya.
+        $jamPulangShift = $presensi->shift->jam_pulang ?? null;
+
+        return $jamPulangShift !== null
+            && $presensi->jam_pulang->format('H:i:s') < Carbon::parse($jamPulangShift)->format('H:i:s');
     }
 
     // Mengambil jam selesai Lembur yang sudah Disetujui untuk tanggal presensi ini, dalam bentuk Carbon lengkap
