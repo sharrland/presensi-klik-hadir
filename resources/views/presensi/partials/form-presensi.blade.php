@@ -73,6 +73,8 @@
                     <span class="material-symbols-outlined text-[16px]">refresh</span> Ambil Ulang
                 </button>
             </div>
+            {{-- Menampilkan hasil pemeriksaan wajah di perangkat (Face Recognition) untuk foto yang baru diambil. --}}
+            <p x-show="faceInfo" x-cloak x-text="faceInfo" class="text-caption text-on-surface-variant mt-2 flex items-center gap-1.5"></p>
         </div>
     @endif
 

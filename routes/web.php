@@ -90,6 +90,9 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
         ->whereIn('tipe', ['masuk', 'pulang'])
         ->name('presensi.foto');
 
+    // Menampilkan foto referensi karyawan lewat controller (privat): admin untuk semua karyawan, karyawan hanya untuk dirinya sendiri.
+    Route::get('/foto-karyawan/{karyawan}', [FileController::class, 'fotoKaryawan'])->name('karyawan.foto');
+
     // Menyediakan pengajuan Izin & Lembur untuk kedua arah proses:
     // - Izin/Sakit/Cuti: karyawan mengajukan miliknya sendiri, admin menyetujui/menolak.
     // - Lembur: admin mengajukan untuk karyawan tertentu, karyawan tersebut yang menyetujui/menolak.

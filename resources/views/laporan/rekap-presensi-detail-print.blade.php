@@ -59,6 +59,8 @@
         <strong>Nama Karyawan</strong><span>: {{ $karyawan->user->nama ?? 'Karyawan Dihapus' }}</span>
         <strong>Jabatan</strong><span>: {{ $karyawan->jabatan->nama_jabatan ?? '-' }}</span>
         <strong>Periode</strong><span>: {{ $judulPeriode }}</span>
+        {{-- Menampilkan filter Jenis Rekap yang dipilih pada halaman detail agar isi PDF sesuai dengan filter tsb. --}}
+        <strong>Jenis Rekap</strong><span>: {{ ['semua' => 'Semua Rekap', 'presensi' => 'Presensi Bulanan', 'riwayat' => 'Riwayat Presensi', 'lembur' => 'Lembur'][$jenisRekap] ?? 'Semua Rekap' }}</span>
     </div>
 
     {{-- Menampilkan tampilan khusus berdasarkan kondisi jenis rekap yang mencakup Presensi Bulanan. --}}
@@ -120,7 +122,7 @@
                 <th>Jenis</th>
                 <th>Jam</th>
                 <th>Foto</th>
-                <th>Sumber Foto</th>
+                <th>Verifikasi Foto</th>
                 <th>Lokasi</th>
                 <th>Status</th>
                 <th>Keterangan</th>
@@ -134,7 +136,7 @@
                         <td>{{ $loop->iteration }}</td>
                         <td style="white-space:nowrap;">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
                         <td>
-                            {{ $row['shift_label'] }}
+                            {{ $row['shift_label'] ?: '-' }}
                             @if($row['shift_jam'])
                                 <br><span style="white-space:nowrap;">{{ $row['shift_jam'] }}</span>
                             @endif
@@ -162,7 +164,7 @@
                         <td>
                             <span class="badge" style="background:{{ $row['status_bg'] ?? '#eee' }}; color:{{ $row['status_text'] ?? '#333' }};">{{ $row['status_label'] }}</span>
                         </td>
-                        <td>{{ $row['keterangan'] }}</td>
+                        <td>{{ $row['keterangan'] ?: '-' }}</td>
                     </tr>
                 @else
                 @foreach(['masuk', 'pulang'] as $jenis)
@@ -178,7 +180,7 @@
                             <td rowspan="2">{{ $loop->parent->iteration }}</td>
                             <td rowspan="2" style="white-space:nowrap;">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
                             <td rowspan="2">
-                                {{ $row['shift_label'] }}
+                                {{ $row['shift_label'] ?: '-' }}
                                 @if($row['shift_jam'])
                                     <br><span style="white-space:nowrap;">{{ $row['shift_jam'] }}</span>
                                 @endif
@@ -204,6 +206,12 @@
                                 @else
                                     -
                                 @endif
+                                {{-- Menampilkan hasil Face Recognition DI BAWAH informasi sumber foto (Kamera/Galeri). --}}
+                                @php($statusWajah = $p->{'status_wajah_' . $jenis})
+                                @if($statusWajah)
+                                    @php($warnaWajah = \App\Support\FaceRecognition::warnaCetak($statusWajah))
+                                    <div style="margin-top:3px;"><span class="badge" style="background:{{ $warnaWajah['bg'] }}; color:{{ $warnaWajah['text'] }};">{{ \App\Support\FaceRecognition::label($statusWajah) }}</span></div>
+                                @endif
                                 @if($miripFoto)
                                     <div style="margin-top:3px;"><span class="badge" style="background:#ffebee; color:#c62828;">&#9888; Mirip Foto Lama</span></div>
                                 @endif
@@ -211,14 +219,13 @@
                                 <span style="color:#999;">-</span>
                             @endif
                         </td>
-                        {{-- Menampilkan lokasi: label Lokasi Streetmaps (tautan ke peta) beserta Lat dan Long. --}}
+                        {{-- Menampilkan lokasi berupa Lat dan Long; "-" bila lokasi tidak tercatat. --}}
                         <td class="lokasi">
                             @if($lat && $lng)
-                                <a href="https://www.google.com/maps?q={{ $lat }},{{ $lng }}">Lokasi Streetmaps</a><br>
                                 Lat: {{ $lat }}<br>
                                 Long: {{ $lng }}
                             @else
-                                Lokasi tidak tercatat
+                                -
                             @endif
                         </td>
                         {{-- Menampilkan Status final dan Keterangan final presensi (digabung untuk dua baris) hanya pada baris pertama. --}}
@@ -226,7 +233,7 @@
                             <td rowspan="2">
                                 <span class="badge" style="background:{{ $row['status_bg'] ?? '#eee' }}; color:{{ $row['status_text'] ?? '#333' }};">{{ $row['status_label'] }}</span>
                             </td>
-                            <td rowspan="2">{{ $row['keterangan'] }}</td>
+                            <td rowspan="2">{{ $row['keterangan'] ?: '-' }}</td>
                         @endif
                     </tr>
                 @endforeach
@@ -244,15 +251,15 @@
     <h2 class="judul">Rekap Lembur</h2>
     <p class="periode">Menampilkan {{ $judulPeriode }}</p>
     {{-- Menampilkan daftar rekap lembur karyawan dalam bentuk tabel cetak, kolomnya disusun sama persis dengan tabel Rekap Lembur di halaman detail:
-         No | Tanggal | Jam Masuk | Jam Pulang | Shift (nama + jam shift) | Mulai Lembur | Selesai Lembur | Total Lembur | Alasan Lembur. --}}
+         No | Tanggal | Shift (nama + jam shift) | Jam Masuk | Jam Pulang | Mulai Lembur | Selesai Lembur | Total Lembur | Alasan Lembur. --}}
     <table class="web">
         <thead>
             <tr>
                 <th style="width:28px;">No</th>
                 <th>Tanggal</th>
+                <th>Shift</th>
                 <th>Jam Masuk</th>
                 <th>Jam Pulang</th>
-                <th>Shift</th>
                 <th>Mulai Lembur</th>
                 <th>Selesai Lembur</th>
                 <th>Total Lembur</th>
@@ -264,13 +271,13 @@
                 <tr>
                     <td>{{ $i + 1 }}</td>
                     <td style="white-space:nowrap;">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
+                    <td>{{ $row['shift'] ?: '-' }}</td>
                     <td>{{ $row['jam_masuk']?->format('H:i') ?? '-' }}</td>
                     <td>{{ $row['jam_pulang']?->format('H:i') ?? '-' }}</td>
-                    <td>{{ $row['shift'] }}</td>
                     <td>{{ $row['mulai_lembur'] ?? '-' }}</td>
                     <td>{{ $row['selesai_lembur'] ?? '-' }}</td>
                     <td class="total">{{ $row['total_jam_lembur'] ?? '-' }}</td>
-                    <td>{{ $row['alasan_lembur'] ?? '-' }}</td>
+                    <td>{{ $row['alasan_lembur'] ?: '-' }}</td>
                 </tr>
             {{-- Menampilkan pesan ketika data rekap lembur tidak tersedia. --}}
             @empty

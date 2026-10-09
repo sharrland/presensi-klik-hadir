@@ -36,6 +36,8 @@
 
 <script src="{{ $assetV('assets/js/ui.js') }}" defer></script>
 <script src="{{ $assetV('assets/js/presensi.js') }}" defer></script>
+{{-- Modul Face Recognition: hanya memuat pustaka + model saat benar-benar dibutuhkan (presensi karyawan dan form foto karyawan). --}}
+<script src="{{ $assetV('assets/js/face-verifier.js') }}" defer></script>
 <script src="{{ $assetV('assets/js/app.js') }}" defer></script>
 {{-- Alpine.js SEKARANG DISAJIKAN LOKAL (bukan dari CDN cdn.jsdelivr.net) memakai file
      public/assets/js/alpinejs.min.js - salinan identik dari build resmi yang sebelumnya
@@ -254,7 +256,12 @@
             <div class="flex items-center gap-3">
                 <a href="{{ route('profil.show') }}" class="flex items-center gap-2">
                     <div class="w-8 h-8 rounded-full bg-secondary-container overflow-hidden border border-outline-variant flex items-center justify-center">
-                        <span class="material-symbols-outlined text-on-secondary-container text-lg" style="font-variation-settings: 'FILL' 1;">person</span>
+                        {{-- Menampilkan foto karyawan (diunggah admin) pada ikon profil di header untuk role karyawan; selain itu ikon orang. --}}
+                        @if($fotoHeader = \App\Support\FotoProfil::url())
+                            <img src="{{ $fotoHeader }}" alt="Foto profil" class="w-full h-full object-cover">
+                        @else
+                            <span class="material-symbols-outlined text-on-secondary-container text-lg" style="font-variation-settings: 'FILL' 1;">person</span>
+                        @endif
                     </div>
                     <div class="text-left hidden md:block">
                         <p class="text-body-md font-semibold leading-tight">{{ session('auth_user')['nama'] }}</p>

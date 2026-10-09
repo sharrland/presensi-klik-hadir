@@ -118,9 +118,11 @@ class LaporanController extends Controller
         $bulan = $this->bulanRekapDipilih($request);
         $q = trim((string) $request->input('q', ''));
 
+        // Seluruh karyawan sesuai filter (pencarian, bulan, tahun) yang sama dengan tabel di halaman Rekap Presensi, tanpa paginasi.
         return view('laporan.rekap-presensi-print', [
-            'karyawan' => $this->ringkasanKaryawan($tahun, $bulan, $q),
-            'namaBulan' => $this->namaPeriode($tahun, $bulan),
+            'rekap' => $this->ringkasanKaryawan($tahun, $bulan, $q),
+            'judulPeriode' => $this->namaPeriode($tahun, $bulan),
+            'q' => $q,
         ]);
     }
 
@@ -214,7 +216,8 @@ class LaporanController extends Controller
             // Data Riwayat Presensi untuk PDF memakai pipeline pengurutan yang SAMA dengan tabel di halaman web
             // (default terlama -> terbaru), sehingga isi dan nomor urut keduanya selalu sama.
             'riwayatData' => $this->riwayatTerurut($karyawan, $tahun, $bulan, $request),
-            'lemburData' => $this->rekapLemburKaryawan($karyawan, $tahun, $bulan),
+            // Lembur memakai pengurutan yang sama dengan tabel Rekap Lembur di halaman detail (sort_lembur/dir_lembur).
+            'lemburData' => $this->urutkanLemburData($this->rekapLemburKaryawan($karyawan, $tahun, $bulan), ...$this->sortLemburDipilih($request)),
             'tahun' => $tahun,
             'jenisRekap' => $jenisRekap,
             'judulPeriode' => $this->namaPeriode($tahun, $bulan),
@@ -309,15 +312,15 @@ class LaporanController extends Controller
         if (in_array('lembur', $jenisTerpilih, true)) {
             $sheetLembur = $sheetDibuat === 0 ? $spreadsheet->getActiveSheet() : $spreadsheet->createSheet();
             $sheetLembur->setTitle('Rekap Lembur');
-            $sheetLembur->fromArray(['No', 'Tanggal', 'Jam Masuk', 'Jam Pulang', 'Shift', 'Mulai Lembur', 'Selesai Lembur', 'Total Lembur', 'Alasan Lembur'], null, 'A1');
+            $sheetLembur->fromArray(['No', 'Tanggal', 'Shift', 'Jam Masuk', 'Jam Pulang', 'Mulai Lembur', 'Selesai Lembur', 'Total Lembur', 'Alasan Lembur'], null, 'A1');
             $baris = 2;
             foreach ($lemburData as $i => $row) {
                 $sheetLembur->fromArray([
                     $i + 1,
                     $row['tanggal']->translatedFormat('d M Y'),
+                    self::amankanSel($row['shift']),
                     $row['jam_masuk']?->format('H:i') ?? '-',
                     $row['jam_pulang']?->format('H:i') ?? '-',
-                    self::amankanSel($row['shift']),
                     $row['mulai_lembur'] ?? '-',
                     $row['selesai_lembur'] ?? '-',
                     $row['total_jam_lembur'] ?? '-',

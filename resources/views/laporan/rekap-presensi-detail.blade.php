@@ -13,7 +13,7 @@
             </a>
             {{-- Tombol Cetak/PDF memuat halaman cetak ke dalam iframe tersembunyi lalu langsung memicu dialog Print
                  bawaan browser, sehingga pengguna tetap berada di halaman ini (tidak pindah ke tab/halaman baru). --}}
-            <button type="button" onclick="cetakPdfRekapDetail('{{ route('laporan.rekap.detail.print', ['karyawan' => $karyawan->id_karyawan, 'jenis_rekap' => $jenisRekap, 'tahun' => $tahun ?? 'semua', 'bulan' => $bulan ?? 'semua', 'sort_riwayat' => request('sort_riwayat'), 'dir_riwayat' => request('dir_riwayat')]) }}')"
+            <button type="button" onclick="cetakPdfRekapDetail('{{ route('laporan.rekap.detail.print', ['karyawan' => $karyawan->id_karyawan, 'jenis_rekap' => $jenisRekap, 'tahun' => $tahun ?? 'semua', 'bulan' => $bulan ?? 'semua', 'sort_riwayat' => request('sort_riwayat'), 'dir_riwayat' => request('dir_riwayat'), 'sort_lembur' => request('sort_lembur'), 'dir_lembur' => request('dir_lembur')]) }}')"
                 class="bg-primary-container text-on-primary-container font-semibold px-4 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
                 <span class="material-symbols-outlined text-lg">print</span> Cetak / PDF
             </button>
@@ -136,7 +136,7 @@
     <div class="overflow-x-auto">
         {{-- Susunan kolom: NO | TANGGAL | SHIFT | JENIS | JAM | FOTO | SUMBER FOTO | LOKASI | STATUS | KETERANGAN.
              Setiap tanggal tampil dua baris (Masuk dan Pulang); kolom No, Tanggal, Shift, Status, dan Keterangan digabung (rowspan=2).
-             Format tanggal sama dengan tabel Rekap Lembur (d M Y). Peringatan "Mirip Foto Lama" (pHash) ditampilkan di kolom Sumber Foto. --}}
+             Format tanggal sama dengan tabel Rekap Lembur (d M Y). Peringatan "Mirip Foto Lama" (pHash) ditampilkan di kolom Verifikasi Foto. --}}
         <table class="w-full text-left border-collapse border border-outline-variant/40">
             <thead>
                 <tr class="bg-surface-container-low/50">
@@ -146,7 +146,7 @@
                     <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Jenis</th>
                     <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Jam</th>
                     <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Foto</th>
-                    <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Sumber Foto</th>
+                    <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Verifikasi Foto</th>
                     <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Lokasi</th>
                     <x-sortable-th field="status" label="Status" align="center" sort-param="sort_riwayat" dir-param="dir_riwayat" />
                     <th class="py-3 px-3 border border-outline-variant/40 font-label-md text-label-md text-secondary uppercase text-center">Keterangan</th>
@@ -162,7 +162,7 @@
                             <td class="py-3 px-3 border border-outline-variant/40 text-center text-on-surface-variant">{{ $riwayatData->firstItem() + $loop->index }}</td>
                             <td class="py-3 px-3 border border-outline-variant/40 text-center whitespace-nowrap">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">
-                                <p>{{ $row['shift_label'] }}</p>
+                                <p>{{ $row['shift_label'] ?: '-' }}</p>
                                 @if($row['shift_jam'])
                                     <p class="whitespace-nowrap">{{ $row['shift_jam'] }}</p>
                                 @endif
@@ -216,7 +216,7 @@
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">
                                 <span class="inline-flex items-center px-2.5 py-1 rounded-full text-caption font-semibold {{ $row['status_kelas'] }}">{{ $row['status_label'] }}</span>
                             </td>
-                            <td class="py-3 px-3 border border-outline-variant/40 text-center">{{ $row['keterangan'] }}</td>
+                            <td class="py-3 px-3 border border-outline-variant/40 text-center">{{ $row['keterangan'] ?: '-' }}</td>
                         </tr>
                     @else
                     @foreach(['masuk', 'pulang'] as $jenis)
@@ -235,7 +235,7 @@
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center text-on-surface-variant">{{ $riwayatData->firstItem() + $loop->parent->index }}</td>
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center whitespace-nowrap">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">
-                                    <p>{{ $row['shift_label'] }}</p>
+                                    <p>{{ $row['shift_label'] ?: '-' }}</p>
                                     @if($row['shift_jam'])
                                         <p class="whitespace-nowrap">{{ $row['shift_jam'] }}</p>
                                     @endif
@@ -267,9 +267,7 @@
                                         </div>
                                     </div>
                                 @else
-                                    <div class="w-14 h-14 mx-auto rounded-lg bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
-                                        <span class="material-symbols-outlined text-lg">image</span>
-                                    </div>
+                                    <span class="text-on-surface-variant">-</span>
                                 @endif
                             </td>
                             {{-- Menampilkan sumber foto (Kamera/Galeri) beserta peringatan pHash "Mirip Foto Lama" di bawahnya. --}}
@@ -287,6 +285,8 @@
                                         @else
                                             <span class="text-on-surface-variant">-</span>
                                         @endif
+                                        {{-- Menampilkan hasil Face Recognition DI BAWAH informasi sumber foto (Kamera/Galeri). --}}
+                                        <x-status-wajah :status="$p->{'status_wajah_' . $jenis}" :jarak="$p->{'jarak_wajah_' . $jenis}" />
                                         @if($miripFoto)
                                             <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
                                                 <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
@@ -297,10 +297,9 @@
                                     <span class="text-on-surface-variant">-</span>
                                 @endif
                             </td>
-                            {{-- Menampilkan lokasi: label Lokasi Streetmaps, peta, lalu Lat dan Long. --}}
+                            {{-- Menampilkan lokasi: peta, lalu Lat dan Long; "-" bila lokasi tidak tercatat. --}}
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">
                                 @if($lat && $lng)
-                                    <p class="text-caption font-semibold mb-1">Lokasi Streetmaps</p>
                                     <div class="w-36 h-20 mx-auto rounded-lg overflow-hidden border border-outline-variant/30">
                                         <iframe src="https://www.google.com/maps?q={{ $lat }},{{ $lng }}&z=17&output=embed"
                                             width="100%" height="100%" style="border:0;" loading="lazy"
@@ -309,7 +308,7 @@
                                     <p class="text-caption text-on-surface-variant/70 mt-1">Lat: {{ $lat }}</p>
                                     <p class="text-caption text-on-surface-variant/70">Long: {{ $lng }}</p>
                                 @else
-                                    <p class="text-caption text-on-surface-variant/70">Lokasi tidak tercatat</p>
+                                    <span class="text-on-surface-variant">-</span>
                                 @endif
                             </td>
                             {{-- Menampilkan Status final dan Keterangan final presensi (satu untuk dua baris, rowspan=2) hanya pada baris pertama. --}}
@@ -317,7 +316,7 @@
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">
                                     <span class="inline-flex items-center px-2.5 py-1 rounded-full text-caption font-semibold {{ $row['status_kelas'] }}">{{ $row['status_label'] }}</span>
                                 </td>
-                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">{{ $row['keterangan'] }}</td>
+                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">{{ $row['keterangan'] ?: '-' }}</td>
                             @endif
                         </tr>
                     @endforeach
@@ -350,9 +349,9 @@
                 <tr class="bg-surface-container-low/50 border-b border-outline-variant/20">
                     <th class="py-4 px-4 font-label-md text-label-md text-secondary uppercase w-14">No</th>
                     <x-sortable-th field="tanggal" label="Tanggal" sort-param="sort_lembur" dir-param="dir_lembur" />
+                    <x-sortable-th field="shift" label="Shift" sort-param="sort_lembur" dir-param="dir_lembur" />
                     <x-sortable-th field="jam_masuk" label="Jam Masuk" sort-param="sort_lembur" dir-param="dir_lembur" />
                     <x-sortable-th field="jam_pulang" label="Jam Pulang" sort-param="sort_lembur" dir-param="dir_lembur" />
-                    <x-sortable-th field="shift" label="Shift" sort-param="sort_lembur" dir-param="dir_lembur" />
                     <x-sortable-th field="mulai_lembur" label="Mulai Lembur" sort-param="sort_lembur" dir-param="dir_lembur" />
                     <x-sortable-th field="selesai_lembur" label="Selesai Lembur" sort-param="sort_lembur" dir-param="dir_lembur" />
                     <x-sortable-th field="total_jam_lembur" label="Total Lembur" sort-param="sort_lembur" dir-param="dir_lembur" />
@@ -364,13 +363,13 @@
                     <tr class="hover:bg-surface-container-low/30">
                         <td class="py-3 px-4 text-on-surface-variant">{{ $lemburData->firstItem() + $loop->index }}</td>
                         <td class="py-3 px-4">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
+                        <td class="py-3 px-4">{{ $row['shift'] ?: '-' }}</td>
                         <td class="py-3 px-4">{{ $row['jam_masuk']?->format('H:i') ?? '-' }}</td>
                         <td class="py-3 px-4">{{ $row['jam_pulang']?->format('H:i') ?? '-' }}</td>
-                        <td class="py-3 px-4">{{ $row['shift'] }}</td>
                         <td class="py-3 px-4">{{ $row['mulai_lembur'] ?? '-' }}</td>
                         <td class="py-3 px-4">{{ $row['selesai_lembur'] ?? '-' }}</td>
                         <td class="py-3 px-4 font-semibold text-primary">{{ $row['total_jam_lembur'] ?? '-' }}</td>
-                        <td class="py-3 px-4">{{ $row['alasan_lembur'] ?? '-' }}</td>
+                        <td class="py-3 px-4">{{ $row['alasan_lembur'] ?: '-' }}</td>
                     </tr>
                 {{-- Menampilkan tampilan khusus ketika data lembur tidak tersedia. --}}
                 @empty

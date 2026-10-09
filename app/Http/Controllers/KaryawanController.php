@@ -7,6 +7,7 @@ use App\Models\Karyawan;
 use App\Models\Shift;
 use App\Models\User;
 use App\Services\PresensiService;
+use App\Support\FaceRecognition;
 use App\Support\SearchTerm;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
@@ -14,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
 // Digunakan untuk mengelola data master Karyawan beserta akun login, jabatan, dan shift-nya, meliputi daftar, tambah, ubah, lihat detail, dan hapus data.
@@ -96,8 +98,18 @@ class KaryawanController extends Controller
             'no_hp' => ['nullable', 'string', 'regex:/^[0-9]{9,13}$/'],
             'alamat' => ['nullable', 'string'],
             'tanggal_masuk' => ['required', 'date'],
+            // Status akun wajib dipilih admin saat menambah karyawan (Aktif/Nonaktif), sama seperti pada form edit.
+            'status' => ['required', 'in:aktif,nonaktif'],
+            // Foto karyawan = data referensi Face Recognition (hanya JPG/PNG, maks 5MB; hanya admin yang dapat mengubahnya).
+            // face_descriptor = sidik wajah foto tsb hasil ekstraksi di browser admin (JSON 128 angka).
+            'foto' => ['nullable', 'file', 'mimes:jpg,jpeg,png', 'mimetypes:image/jpeg,image/png', 'max:5120'],
+            'face_descriptor' => ['nullable', 'string', 'max:8000'],
         ], [
             'no_hp.regex' => 'No. HP harus berupa angka, 9-13 digit.',
+            'foto.mimes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
+            'foto.mimetypes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
+            'foto.max' => 'Ukuran foto karyawan maksimal 5MB.',
+            'foto.uploaded' => 'Foto karyawan gagal diunggah. Pastikan ukurannya tidak melebihi batas server.',
         ]);
 
         // Menyimpan data akun User dan data Karyawan sekaligus dalam satu transaksi, agar keduanya konsisten (tidak ada akun tanpa data karyawan atau sebaliknya).
@@ -108,7 +120,7 @@ class KaryawanController extends Controller
                 'email' => $data['email'],
                 'password' => Hash::make($data['password']),
                 'role' => 'karyawan',
-                'status' => 'aktif',
+                'status' => $data['status'],
             ]);
 
             return Karyawan::create([
@@ -121,8 +133,14 @@ class KaryawanController extends Controller
             ]);
         });
 
-        // Menampilkan pesan sukses setelah data berhasil ditambahkan.
-        Toast::success('Data karyawan berhasil ditambahkan.');
+        // Menyimpan foto referensi (bila diunggah) beserta sidik wajahnya; peringatan bila wajah pada foto tidak terbaca.
+        $fotoTanpaWajah = $this->simpanFotoReferensi($request, $karyawan);
+
+        if ($fotoTanpaWajah) {
+            Toast::warning('Data karyawan berhasil ditambahkan, tetapi wajah pada foto tidak terbaca sehingga Face Recognition belum aktif untuk karyawan ini. Unggah foto wajah yang lebih jelas lewat halaman Edit.');
+        } else {
+            Toast::success('Data karyawan berhasil ditambahkan.');
+        }
 
         return redirect()->route('karyawan.index');
     }
@@ -173,8 +191,17 @@ class KaryawanController extends Controller
             'alamat' => ['nullable', 'string'],
             'tanggal_masuk' => ['required', 'date'],
             'status' => ['required', 'in:aktif,nonaktif'],
+            // Foto karyawan = data referensi Face Recognition (hanya JPG/PNG, maks 5MB; hanya admin yang dapat mengubahnya).
+            // face_descriptor = sidik wajah foto tsb hasil ekstraksi di browser admin (JSON 128 angka).
+            'foto' => ['nullable', 'file', 'mimes:jpg,jpeg,png', 'mimetypes:image/jpeg,image/png', 'max:5120'],
+            'face_descriptor' => ['nullable', 'string', 'max:8000'],
+            'hapus_foto' => ['nullable', 'boolean'],
         ], [
             'no_hp.regex' => 'No. HP harus berupa angka, 9-13 digit.',
+            'foto.mimes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
+            'foto.mimetypes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
+            'foto.max' => 'Ukuran foto karyawan maksimal 5MB.',
+            'foto.uploaded' => 'Foto karyawan gagal diunggah. Pastikan ukurannya tidak melebihi batas server.',
         ]);
 
         // Menentukan apakah shift diganti sekaligus karyawan sedang dalam presensi yang belum selesai pada shift lamanya, untuk ditampilkan sebagai peringatan setelah data disimpan (tidak memblokir penyimpanan).
@@ -206,8 +233,13 @@ class KaryawanController extends Controller
             ]);
         });
 
+        // Memperbarui foto referensi: dihapus bila diminta, diganti bila ada foto baru; sidik wajah ikut diperbarui.
+        $fotoTanpaWajah = $this->simpanFotoReferensi($request, $karyawan, (bool) ($data['hapus_foto'] ?? false));
+
         // Menampilkan pesan sukses beserta peringatan tambahan apabila karyawan sedang dalam presensi yang belum selesai saat shift-nya diganti.
-        if ($sedangBerlangsung) {
+        if ($fotoTanpaWajah) {
+            Toast::warning('Data karyawan diperbarui, tetapi wajah pada foto baru tidak terbaca sehingga Face Recognition belum aktif untuk karyawan ini. Unggah foto wajah yang lebih jelas.');
+        } elseif ($sedangBerlangsung) {
             Toast::success('Data karyawan berhasil diperbarui. Perhatian: karyawan ini sedang dalam presensi yang belum selesai (belum presensi pulang) pada shift lamanya - periksa Riwayat Presensi setelah shift tsb berakhir, karena jadwal presensi-pulangnya kini mengikuti shift yang baru.');
         } else {
             Toast::success('Data karyawan berhasil diperbarui.');
@@ -227,6 +259,9 @@ class KaryawanController extends Controller
 
             return back();
         }
+
+        // Menghapus file foto referensi dari storage agar tidak menjadi file yatim setelah data karyawan dihapus.
+        $this->hapusFileFoto($karyawan->foto_wajah);
 
         $nama = $karyawan->user->nama;
         $username = $karyawan->user->username;
@@ -275,6 +310,48 @@ class KaryawanController extends Controller
     }
 
     // Mengambil id_user milik akun yang sedang login dari data sesi.
+    // Menyimpan/mengganti/menghapus foto referensi Face Recognition seorang karyawan. Mengembalikan true bila foto baru
+    // tersimpan tetapi sidik wajahnya tidak valid (wajah tidak terbaca di browser), sehingga verifikasi wajah belum aktif.
+    private function simpanFotoReferensi(Request $request, Karyawan $karyawan, bool $hapus = false): bool
+    {
+        // Menghapus foto saat admin meminta (tanpa mengganti dengan foto baru).
+        if ($hapus && ! $request->hasFile('foto')) {
+            $this->hapusFileFoto($karyawan->foto_wajah);
+            $karyawan->update(['foto_wajah' => null, 'face_descriptor' => null]);
+
+            return false;
+        }
+
+        if (! $request->hasFile('foto')) {
+            return false;
+        }
+
+        $pathBaru = $request->file('foto')->store('karyawan/foto', 'presensi_private');
+        $descriptor = FaceRecognition::susunDescriptor($request->input('face_descriptor'));
+        $pathLama = $karyawan->foto_wajah;
+
+        try {
+            $karyawan->update(['foto_wajah' => $pathBaru, 'face_descriptor' => $descriptor]);
+        } catch (\Throwable $e) {
+            $this->hapusFileFoto($pathBaru);
+
+            throw $e;
+        }
+
+        // Foto lama baru dihapus setelah foto baru berhasil tersimpan.
+        $this->hapusFileFoto($pathLama);
+
+        return $descriptor === null;
+    }
+
+    // Menghapus satu file foto referensi dari disk privat (abaikan bila path kosong).
+    private function hapusFileFoto(?string $path): void
+    {
+        if ($path) {
+            Storage::disk('presensi_private')->delete($path);
+        }
+    }
+
     private function currentUserId(): int
     {
         return request()->session()->get('auth_user')['id_user'];

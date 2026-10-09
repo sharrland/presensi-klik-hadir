@@ -11,8 +11,14 @@
     <div class="lg:col-span-1 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8">
         {{-- Menampilkan avatar, nama lengkap, username, dan badge role pengguna. --}}
         <div class="flex flex-col items-center text-center">
+            {{-- Menampilkan foto karyawan (diunggah admin) pada ikon profil dengan ukuran dan bentuk bulat yang sama; bila belum ada foto,
+                 tetap menampilkan ikon orang. Karyawan tidak dapat menambah, mengubah, atau menghapus foto ini. --}}
             <div class="w-24 h-24 rounded-full bg-secondary-container overflow-hidden border border-outline-variant flex items-center justify-center shrink-0">
-                <span class="material-symbols-outlined text-on-secondary-container text-5xl" style="font-variation-settings: 'FILL' 1;">person</span>
+                @if($fotoProfil = \App\Support\FotoProfil::untuk($user->karyawan))
+                    <img src="{{ $fotoProfil }}" alt="Foto profil {{ $user->nama }}" class="w-full h-full object-cover">
+                @else
+                    <span class="material-symbols-outlined text-on-secondary-container text-5xl" style="font-variation-settings: 'FILL' 1;">person</span>
+                @endif
             </div>
             <p class="text-xl font-bold mt-4 leading-tight">{{ $user->nama }}</p>
             <p class="text-body-md text-primary font-medium">&#64;{{ $user->username }}</p>

@@ -23,7 +23,11 @@ class Karyawan extends Model
         'id_user', 'id_jabatan', 'id_shift', 'no_hp', 'alamat', 'tanggal_masuk',
         'izin_galeri_aktif', 'izin_galeri_berlaku_sampai',
         'izin_galeri_diberikan_oleh', 'izin_galeri_diberikan_pada',
+        'foto_wajah', 'face_descriptor',
     ];
+
+    // Sidik wajah referensi tidak boleh ikut keluar saat model diserialisasi (JSON/array) agar tidak bocor ke klien.
+    protected $hidden = ['face_descriptor'];
 
     // Menentukan tipe data hasil casting untuk kolom tanggal masuk kerja dan izin galeri.
     protected $casts = [

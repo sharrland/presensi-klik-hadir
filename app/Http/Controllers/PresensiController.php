@@ -9,6 +9,7 @@ use App\Models\Pengaturan;
 use App\Models\Presensi;
 use App\Models\Shift;
 use App\Services\PresensiService;
+use App\Support\FaceRecognition;
 use App\Support\ImageHash;
 use App\Support\LiburMendadak;
 use App\Support\Toast;
@@ -137,7 +138,8 @@ class PresensiController extends Controller
 
         // Menyimpan data presensi masuk, dengan penanganan kegagalan akibat dua permintaan presensi yang terkirim hampir bersamaan (bentrok pada constraint unik karyawan-tanggal).
         try {
-            $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip);
+            [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), $fotoPath !== null);
+            $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah);
         } catch (\Illuminate\Database\QueryException $e) {
             return $this->balas($request, false, 'Presensi masuk gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
         }
@@ -193,7 +195,8 @@ class PresensiController extends Controller
 
         // Menyimpan data presensi pulang, dengan penanganan kegagalan akibat dua permintaan presensi yang terkirim hampir bersamaan.
         try {
-            $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip);
+            [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), $fotoPath !== null);
+            $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah);
         } catch (\Illuminate\Database\QueryException $e) {
             return $this->balas($request, false, 'Presensi pulang gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
         }

@@ -178,6 +178,12 @@
                             </span>
                         @endif
                     </div>
+                    {{-- Menampilkan hasil Face Recognition foto presensi masuk DI BAWAH informasi sumber foto (Kamera/Galeri). --}}
+                    @if($presensi->status_wajah_masuk)
+                        <div class="mt-1.5">
+                            <x-status-wajah :status="$presensi->status_wajah_masuk" :jarak="$presensi->jarak_wajah_masuk" />
+                        </div>
+                    @endif
                 @else
                     <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
                         <span class="material-symbols-outlined text-4xl">image</span>
@@ -245,6 +251,12 @@
                             </span>
                         @endif
                     </div>
+                    {{-- Menampilkan hasil Face Recognition foto presensi pulang DI BAWAH informasi sumber foto (Kamera/Galeri). --}}
+                    @if($presensi->status_wajah_pulang)
+                        <div class="mt-1.5">
+                            <x-status-wajah :status="$presensi->status_wajah_pulang" :jarak="$presensi->jarak_wajah_pulang" />
+                        </div>
+                    @endif
                 @else
                     <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
                         <span class="material-symbols-outlined text-4xl">image</span>

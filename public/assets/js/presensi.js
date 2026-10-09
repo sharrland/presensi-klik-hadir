@@ -297,6 +297,10 @@ document.addEventListener('alpine:init', () => {
         // Pesan penolakan dari server / kegagalan kirim, ditampilkan tetap di formulir (bukan hanya toast yang cepat hilang).
         kesalahan: '',
         fotoPreview: null,
+        // Janji hasil pemeriksaan wajah (Face Recognition) pada foto yang dipilih dan teks informasinya untuk karyawan. Pemeriksaan
+        // berjalan di latar belakang begitu foto diambil; hasilnya dikirim bersama presensi, dan server yang memutuskan statusnya.
+        faceJanji: null,
+        faceInfo: '',
         // Menandai asal foto ('kamera' dari getUserMedia() live, atau 'galeri' dari input file) - dikirim
         // ke server untuk dicatat sebagai jejak audit, lihat kolom sumber_foto_masuk/pulang.
         sumberFoto: '',
@@ -513,6 +517,12 @@ document.addEventListener('alpine:init', () => {
                     data.set('accuracy', this.accuracy);
                 }
                 data.set('sumber_foto', this.sumberFoto);
+                // Menyertakan sidik wajah foto presensi (bila berhasil dihitung). Bila wajah tidak terdeteksi atau pemeriksaan gagal, field
+                // dikirim kosong dan server mencatat status "Tidak Dapat Diverifikasi"; presensi tetap berjalan.
+                if (this.fotoAktif && this.faceJanji) {
+                    const wajah = await Promise.race([this.faceJanji, new Promise((r) => setTimeout(() => r({ status: 'gagal' }), 45000))]);
+                    data.set('face_descriptor', wajah && wajah.descriptor ? JSON.stringify(wajah.descriptor) : '');
+                }
 
                 const res = await fetch(form.action, {
                     method: 'POST',
@@ -679,10 +689,23 @@ document.addEventListener('alpine:init', () => {
             const reader = new FileReader();
             reader.onload = (e) => { this.fotoPreview = e.target.result; };
             reader.readAsDataURL(file);
+
+            // Memulai pemeriksaan wajah di latar belakang untuk foto yang baru diambil/dipilih.
+            this.faceInfo = 'Memeriksa wajah...';
+            this.faceJanji = window.FaceVerifier
+                ? window.FaceVerifier.hitungDescriptor(file).then((h) => {
+                    this.faceInfo = h.status === 'ok'
+                        ? 'Wajah terdeteksi.'
+                        : 'Wajah tidak terdeteksi pada foto ini. Presensi tetap dapat dikirim, tetapi status verifikasi wajah: Tidak Dapat Diverifikasi.';
+                    return h;
+                })
+                : Promise.resolve({ status: 'gagal' });
         },
         // Digunakan untuk menghapus pratinjau foto yang sudah diambil, agar karyawan dapat mengambil ulang foto presensi.
         ulangiFoto() {
             this.fotoPreview = null;
+            this.faceJanji = null;
+            this.faceInfo = '';
             this.sumberFoto = '';
             if (this.$refs.inputFoto) this.$refs.inputFoto.value = '';
         },

@@ -600,7 +600,7 @@ class PresensiService
     // satunya menyimpan. Sebelumnya method ini memakai updateOrCreate() tanpa kunci sama sekali, berbeda dari
     // presensiPulang() yang sudah lebih dulu diperbaiki untuk kasus serupa - perbaikan konsistensi race
     // condition, lihat Temuan W5 laporan pengujian.
-    public function presensiMasuk(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null, ?string $sumberFoto = null, ?string $hashFoto = null, bool $fotoMirip = false): Presensi
+    public function presensiMasuk(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null, ?string $sumberFoto = null, ?string $hashFoto = null, bool $fotoMirip = false, ?string $statusWajah = null, ?float $jarakWajah = null): Presensi
     {
         $now = Carbon::now();
         $shift = $karyawan->shift;
@@ -632,7 +632,7 @@ class PresensiService
             $menitTerlambat = $terlambat ? max(1, (int) ceil($batasHadir->diffInSeconds($now) / 60)) : 0;
         }
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $terlambat, $menitTerlambat, $jadwal) {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah, $terlambat, $menitTerlambat, $jadwal) {
             // Mengunci baris presensi hari ini (jika ada) selama transaksi berlangsung, sehingga request lain yang bersamaan harus menunggu.
             $presensi = Presensi::where('id_karyawan', $karyawan->id_karyawan)
                 ->whereDate('tanggal', $acuan->toDateString())
@@ -660,6 +660,9 @@ class PresensiService
                 // PresensiController::hitungKemiripanFoto().
                 'phash_foto_masuk' => $hashFoto,
                 'foto_masuk_mirip_sebelumnya' => $fotoMirip,
+                // Hasil verifikasi wajah (Face Recognition) foto masuk; null bila tidak ada foto - lihat App\Support\FaceRecognition.
+                'status_wajah_masuk' => $statusWajah,
+                'jarak_wajah_masuk' => $jarakWajah,
                 'latitude_masuk' => $lat,
                 'longitude_masuk' => $lon,
                 // Menyimpan salinan jadwal jam masuk/pulang target shift pada saat presensi terjadi, agar keterangan otomatis pada riwayat lama tidak berubah bila jadwal shift diubah admin di kemudian hari.
@@ -685,7 +688,7 @@ class PresensiService
     // Menyimpan data Presensi Pulang karyawan pada waktu saat ini, termasuk menangani kasus karyawan yang belum pernah presensi masuk.
     // Dibungkus transaksi + row lock (lockForUpdate) agar dua permintaan presensi pulang yang terkirim nyaris bersamaan tidak sama-sama lolos
     // pengecekan "belum pulang" sebelum salah satunya menyimpan (perbaikan race condition, lihat temuan B9 pada laporan pengujian).
-    public function presensiPulang(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null, ?string $sumberFoto = null, ?string $hashFoto = null, bool $fotoMirip = false): Presensi
+    public function presensiPulang(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null, ?string $sumberFoto = null, ?string $hashFoto = null, bool $fotoMirip = false, ?string $statusWajah = null, ?float $jarakWajah = null): Presensi
     {
         $now = Carbon::now();
         $shift = $karyawan->shift;
@@ -699,7 +702,7 @@ class PresensiService
         $presensiKemarin = $this->presensiKemarinYangMasihLembur($karyawan, $acuan);
         $acuan = $presensiKemarin?->tanggal ?? $acuan;
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip) {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah) {
             // Mengunci baris presensi hari ini (jika ada) selama transaksi berlangsung, sehingga request lain yang bersamaan harus menunggu.
             $presensi = Presensi::where('id_karyawan', $karyawan->id_karyawan)
                 ->whereDate('tanggal', $acuan->toDateString())
@@ -720,6 +723,9 @@ class PresensiService
                     'sumber_foto_pulang' => $sumberFoto,
                     'phash_foto_pulang' => $hashFoto,
                     'foto_pulang_mirip_sebelumnya' => $fotoMirip,
+                    // Hasil verifikasi wajah (Face Recognition) foto pulang; null bila tidak ada foto - lihat App\Support\FaceRecognition.
+                    'status_wajah_pulang' => $statusWajah,
+                    'jarak_wajah_pulang' => $jarakWajah,
                     'latitude_pulang' => $lat,
                     'longitude_pulang' => $lon,
                 ]);
@@ -739,6 +745,9 @@ class PresensiService
                 'sumber_foto_pulang' => $sumberFoto,
                 'phash_foto_pulang' => $hashFoto,
                 'foto_pulang_mirip_sebelumnya' => $fotoMirip,
+                // Hasil verifikasi wajah (Face Recognition) foto pulang; null bila tidak ada foto - lihat App\Support\FaceRecognition.
+                'status_wajah_pulang' => $statusWajah,
+                'jarak_wajah_pulang' => $jarakWajah,
                 'latitude_pulang' => $lat,
                 'longitude_pulang' => $lon,
             ]);

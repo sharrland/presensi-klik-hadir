@@ -103,6 +103,22 @@ class FileController extends Controller
 
     // Membatasi akses bukti izin: admin boleh mengakses semua, karyawan hanya boleh mengakses pengajuan izin miliknya sendiri.
     // Logika kepemilikan disentralisasi lewat App\Support\Akses, dipakai bersama oleh IzinController (lihat perbaikan I11 pada laporan pengujian).
+    // Menyajikan foto referensi karyawan (dipakai untuk Face Recognition dan ikon profil). Admin boleh melihat foto semua
+    // karyawan, sedangkan karyawan hanya boleh melihat fotonya sendiri.
+    public function fotoKaryawan(Karyawan $karyawan): BinaryFileResponse
+    {
+        $role = session('auth_user')['role'];
+        abort_unless($role === 'admin' || (int) $karyawan->id_karyawan === (int) $this->currentKaryawanId(), 403);
+
+        $path = $karyawan->foto_wajah;
+        abort_unless($path && Storage::disk('presensi_private')->exists($path), 404);
+
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $disk */
+        $disk = Storage::disk('presensi_private');
+
+        return response()->file($disk->path($path), ['Cache-Control' => 'private, max-age=300']);
+    }
+
     private function authorizeIzin(Izin $izin): void
     {
         $role = session('auth_user')['role'];
