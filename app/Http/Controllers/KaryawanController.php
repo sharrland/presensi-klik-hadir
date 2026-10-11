@@ -15,6 +15,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
@@ -112,6 +113,14 @@ class KaryawanController extends Controller
             'foto.uploaded' => 'Foto karyawan gagal diunggah. Pastikan ukurannya tidak melebihi batas server.',
         ]);
 
+        // Menolak penyimpanan foto SEBELUM data apa pun disimpan bila kolom foto referensi belum ada di database (migrasi
+        // belum dijalankan) - sebelumnya data karyawan sudah tersimpan lalu halaman error 500 saat menyimpan foto.
+        if (($request->hasFile('foto') || $request->boolean('hapus_foto')) && ! $this->kolomFotoTersedia()) {
+            Toast::error('Foto karyawan belum dapat disimpan karena database belum memiliki kolom foto (fitur Face Recognition). Jalankan perintah "php artisan migrate" lalu coba lagi.');
+
+            return back()->withInput();
+        }
+
         // Menyimpan data akun User dan data Karyawan sekaligus dalam satu transaksi, agar keduanya konsisten (tidak ada akun tanpa data karyawan atau sebaliknya).
         $karyawan = DB::transaction(function () use ($data) {
             $user = User::create([
@@ -203,6 +212,14 @@ class KaryawanController extends Controller
             'foto.max' => 'Ukuran foto karyawan maksimal 5MB.',
             'foto.uploaded' => 'Foto karyawan gagal diunggah. Pastikan ukurannya tidak melebihi batas server.',
         ]);
+
+        // Menolak penyimpanan foto SEBELUM data apa pun disimpan bila kolom foto referensi belum ada di database (migrasi
+        // belum dijalankan) - sebelumnya data karyawan sudah tersimpan lalu halaman error 500 saat menyimpan foto.
+        if (($request->hasFile('foto') || $request->boolean('hapus_foto')) && ! $this->kolomFotoTersedia()) {
+            Toast::error('Foto karyawan belum dapat disimpan karena database belum memiliki kolom foto (fitur Face Recognition). Jalankan perintah "php artisan migrate" lalu coba lagi.');
+
+            return back()->withInput();
+        }
 
         // Menentukan apakah shift diganti sekaligus karyawan sedang dalam presensi yang belum selesai pada shift lamanya, untuk ditampilkan sebagai peringatan setelah data disimpan (tidak memblokir penyimpanan).
         $shiftBerubah = (int) $data['id_shift'] !== (int) $karyawan->id_shift;
@@ -342,6 +359,12 @@ class KaryawanController extends Controller
         $this->hapusFileFoto($pathLama);
 
         return $descriptor === null;
+    }
+
+    // Memeriksa apakah kolom foto referensi Face Recognition (foto_wajah & face_descriptor) sudah ada di tabel karyawan.
+    private function kolomFotoTersedia(): bool
+    {
+        return Schema::hasColumns('karyawan', ['foto_wajah', 'face_descriptor']);
     }
 
     // Menghapus satu file foto referensi dari disk privat (abaikan bila path kosong).
