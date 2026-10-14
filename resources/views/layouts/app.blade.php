@@ -10,8 +10,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('apple-touch-icon.png') }}">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block">
-<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="{{ asset('assets/vendor/sweetalert2/sweetalert2.all.min.js') }}"></script>
 {{-- Menambahkan query string versi (mtime file) pada URL SETIAP asset LOKAL (bukan CDN pihak
      ketiga, yang sudah otomatis ter-versi lewat nomor rilisnya sendiri di URL) - sidebar.js,
      ui.js, presensi.js, app.js, tailwind-config.js, app.css. Tanpa ini, asset() menghasilkan
@@ -53,8 +52,9 @@
      sendiri menghilangkan sepenuhnya risiko itu, sekaligus mempercepat pemuatan halaman
      (tidak perlu request tambahan ke domain luar). --}}
 <script src="{{ $assetV('assets/js/alpinejs.min.js') }}" defer></script>
-<script src="{{ $assetV('assets/js/tailwind-config.js') }}"></script>
 <link rel="stylesheet" href="{{ $assetV('assets/css/app.css') }}">
+{{-- Tailwind hasil build lokal (menggantikan Tailwind Play CDN); dimuat setelah app.css agar urutan cascade sama seperti sebelumnya. --}}
+<link rel="stylesheet" href="{{ $assetV('assets/css/tailwind.css') }}">
 {{-- Mendefinisikan ulang .h-app-sidebar di sini (bukan hanya di app.css) secara sengaja duplikat: blok
      <style> inline ini SELALU ikut termuat bersama HTML halaman itu sendiri, sehingga aturan tinggi drawer
      mobile ini tidak pernah bergantung pada file app.css eksternal berhasil ter-upload/ter-deploy bersamaan
@@ -241,7 +241,7 @@
          tertimpa berapa pun tinggi header itu berubah nantinya. Sebagai konsekuensinya, header kini
          otomatis mengikuti lebar <main> (yang sudah punya margin-left sesuai lebar sidebar di atas),
          sehingga kelas lebar/offset kiri yang sebelumnya harus disinkronkan manual dengan status
-         collapsed sidebar (lg:left-sidebar_width, lg:w-[calc(...)], dst) tidak diperlukan lagi. --}}
+         collapsed sidebar (margin/lebar sidebar yang dihitung dengan calc, dst) tidak diperlukan lagi. --}}
     <header class="sticky top-0 h-16 shrink-0 w-full bg-surface-container-lowest z-30 border-b border-outline-variant/30 shadow-sm transition-all duration-200">
         <div class="flex items-center justify-between w-full px-4 lg:px-container_padding h-full gap-3">
             <button @click="openMobile()" class="lg:hidden shrink-0 w-9 h-9 flex items-center justify-center rounded-lg text-secondary hover:bg-surface-container-high transition-all" title="Buka menu">

@@ -136,12 +136,31 @@ class PresensiController extends Controller
             ? $this->hitungKemiripanFoto($karyawan, $fotoPath)
             : ['hash' => null, 'mirip' => false];
 
-        // Menyimpan data presensi masuk, dengan penanganan kegagalan akibat dua permintaan presensi yang terkirim hampir bersamaan (bentrok pada constraint unik karyawan-tanggal).
+        // Menyimpan data presensi masuk. Kegagalan dibedakan: bentrok constraint unik (dua permintaan bersamaan) dijawab dengan
+        // pesan "permintaan bersamaan", sedangkan error database lain DICATAT ke log (agar penyebab nyata, mis. kolom hilang atau
+        // koneksi putus, bisa dilacak) dan dijawab pesan gangguan server. Pada kedua kasus foto yang sudah terlanjur disimpan dihapus
+        // agar tidak menjadi file yatim.
+        $mulai = Carbon::now();
         try {
             [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), $fotoPath !== null);
             $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah);
-        } catch (\Illuminate\Database\QueryException $e) {
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            $this->hapusFotoPresensi($fotoPath);
+
             return $this->balas($request, false, 'Presensi masuk gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
+        } catch (\Illuminate\Database\QueryException $e) {
+            $this->hapusFotoPresensi($fotoPath);
+            Log::error('Presensi masuk gagal disimpan: ' . $e->getMessage(), ['id_karyawan' => $karyawan->id_karyawan]);
+
+            return $this->balas($request, false, 'Presensi masuk gagal disimpan karena terjadi gangguan pada server. Silakan coba lagi; bila berulang, hubungi admin.');
+        }
+
+        // Menangani permintaan yang kalah balapan: service mengembalikan baris yang SUDAH berisi presensi masuk dari request lain,
+        // sehingga foto baru tidak dipakai (dihapus) dan karyawan diberi tahu bahwa presensinya sudah tercatat sebelumnya.
+        if ($presensi->jam_masuk !== null && $presensi->jam_masuk->lt($mulai)) {
+            $this->hapusFotoPresensi($fotoPath);
+
+            return $this->balas($request, false, 'Presensi masuk Anda sudah tercatat sebelumnya. Silakan muat ulang halaman untuk melihat status terbaru.');
         }
 
         // Menampilkan pesan sukses, disertai informasi menit keterlambatan apabila statusnya Terlambat.
@@ -193,17 +212,32 @@ class PresensiController extends Controller
             ? $this->hitungKemiripanFoto($karyawan, $fotoPath)
             : ['hash' => null, 'mirip' => false];
 
-        // Menyimpan data presensi pulang, dengan penanganan kegagalan akibat dua permintaan presensi yang terkirim hampir bersamaan.
+        // Menyimpan data presensi pulang, dengan penanganan kegagalan yang sama seperti presensi masuk (lihat penjelasan pada masuk()).
+        $mulai = Carbon::now();
         try {
             [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), $fotoPath !== null);
             $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah);
-        } catch (\Illuminate\Database\QueryException $e) {
+        } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
+            $this->hapusFotoPresensi($fotoPath);
+
             return $this->balas($request, false, 'Presensi pulang gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
+        } catch (\Illuminate\Database\QueryException $e) {
+            $this->hapusFotoPresensi($fotoPath);
+            Log::error('Presensi pulang gagal disimpan: ' . $e->getMessage(), ['id_karyawan' => $karyawan->id_karyawan]);
+
+            return $this->balas($request, false, 'Presensi pulang gagal disimpan karena terjadi gangguan pada server. Silakan coba lagi; bila berulang, hubungi admin.');
+        }
+
+        // Permintaan yang kalah balapan: baris sudah berisi presensi pulang dari request lain, foto baru tidak dipakai.
+        if ($presensiTerbaru->jam_pulang !== null && $presensiTerbaru->jam_pulang->lt($mulai)) {
+            $this->hapusFotoPresensi($fotoPath);
+
+            return $this->balas($request, false, 'Presensi pulang Anda sudah tercatat sebelumnya. Silakan muat ulang halaman untuk melihat status terbaru.');
         }
 
         // Menampilkan pesan sukses, disertai peringatan khusus apabila karyawan presensi pulang tanpa pernah presensi masuk sebelumnya.
         return $this->balas($request, true, $presensiTerbaru->jam_masuk === null
-            ? 'Presensi pulang berhasil dicatat, Namun Anda belum melakukan presensi masuk hari ini. Silakan hubungi admin jika diperlukan.'
+            ? 'Presensi pulang berhasil dicatat, namun Anda belum melakukan presensi masuk hari ini. Silakan hubungi admin jika diperlukan.'
             : 'Presensi pulang berhasil dicatat.');
     }
 
@@ -301,7 +335,13 @@ class PresensiController extends Controller
             $jarak = $pengaturan->jarakDariLokasi($lat, $lon);
             $radius = $pengaturan->radiusMeter();
 
-            // jarak bernilai null apabila titik lokasi acuan belum diatur admin - dalam kondisi itu tidak ada pembatasan (sama seperti perilaku Pengaturan::dalamRadius()).
+            // jarak bernilai null apabila titik lokasi acuan belum diatur admin - dalam kondisi itu pembatasan tidak dapat dijalankan
+            // dan presensi tetap diterima (agar semua karyawan tidak terblokir karena salah konfigurasi), tetapi kondisinya dicatat ke
+            // log (maksimal sekali per jam) supaya admin tahu radius aktif tanpa titik acuan.
+            if ($jarak === null && \Illuminate\Support\Facades\Cache::add('log-titik-acuan-kosong', 1, 3600)) {
+                Log::warning('Radius lokasi presensi aktif tetapi titik acuan (latitude/longitude) belum diatur: presensi tidak dibatasi lokasi.');
+            }
+
             if ($jarak !== null && $jarak > $radius) {
                 // Dibulatkan ke ATAS agar pesan tidak pernah menampilkan "500 m dari batas 500 m" untuk jarak 500,4 m yang sebenarnya ditolak.
                 $jarakTampil = (int) ceil($jarak);
@@ -312,7 +352,7 @@ class PresensiController extends Controller
                     return $this->tolakPresensi(
                         $karyawan,
                         'lokasi_batas',
-                        "Posisi Anda sekitar {$jarakTampil} m dari titik presensi (batas {$radiusTampil} m), tetapi akurasi GPS ±".round($accuracy).' m belum cukup untuk memastikan Anda di dalam radius.Tunggu hingga akurasi membaik, lalu tekan "Perbarui Lokasi".',
+                        "Posisi Anda sekitar {$jarakTampil} m dari titik presensi (batas {$radiusTampil} m), tetapi akurasi GPS ±".round($accuracy).' m belum cukup untuk memastikan Anda di dalam radius. Tunggu hingga akurasi membaik, lalu tekan "Perbarui Lokasi".',
                         $konteks
                     );
                 }
@@ -327,6 +367,20 @@ class PresensiController extends Controller
         }
 
         return ['lat' => $lat, 'lon' => $lon, 'error' => null, 'kode' => null];
+    }
+
+    // Menghapus file foto presensi dari disk privat bila ada (dipakai saat presensi gagal/tidak jadi dipakai); kegagalan hapus diabaikan.
+    private function hapusFotoPresensi(?string $path): void
+    {
+        if ($path === null || $path === '') {
+            return;
+        }
+
+        try {
+            Storage::disk('presensi_private')->delete($path);
+        } catch (\Throwable $e) {
+            Log::warning('Foto presensi yatim gagal dihapus: ' . $e->getMessage());
+        }
     }
 
     // Menyusun hasil penolakan validasi presensi sekaligus mencatatnya ke log (id karyawan, kode alasan, jarak/akurasi - TANPA koordinat), supaya keluhan "presensi ditolak" dari karyawan bisa ditelusuri alasannya oleh admin/pengembang. Sebelumnya penolakan tidak meninggalkan jejak sama sekali.
@@ -477,6 +531,19 @@ class PresensiController extends Controller
         $query = Presensi::with(['karyawan.user', 'shift'])
             ->when($request->filled('dari'), fn ($q) => $q->whereDate('tanggal', '>=', $request->dari))
             ->when($request->filled('sampai'), fn ($q) => $q->whereDate('tanggal', '<=', $request->sampai));
+
+        // Mempersempit kandidat di SQL berdasarkan status mentah yang MUNGKIN menghasilkan status tampilan yang dipilih (daftar ini
+        // sengaja berupa himpunan bagian-aman: status tampilan Hadir/Terlambat/Izin/Sakit/Cuti hanya berasal dari status mentah yang
+        // sama, dan Libur hanya berasal dari Izin/Sakit/Cuti - lihat statusTampilanEfektif()). Penyaringan akhir tetap dilakukan di PHP
+        // terhadap status tampilan efektif; langkah ini hanya mengurangi jumlah baris yang dimuat. Status "Alpha" tidak dipersempit
+        // karena bisa berasal dari beberapa status mentah.
+        $statusMentahKandidat = [
+            'Hadir' => ['Hadir'], 'Terlambat' => ['Terlambat'], 'Izin' => ['Izin'],
+            'Sakit' => ['Sakit'], 'Cuti' => ['Cuti'], 'Libur' => ['Izin', 'Sakit', 'Cuti'],
+        ];
+        if (is_string($statusFilter) && isset($statusMentahKandidat[$statusFilter])) {
+            $query->whereIn('status', $statusMentahKandidat[$statusFilter]);
+        }
 
         // Menentukan cara pengurutan berdasarkan kolom yang dipilih: kolom "shift" diurutkan lewat subquery karena namanya berasal dari tabel relasi, kolom lain diurutkan langsung.
         if ($sort === 'shift') {
@@ -928,8 +995,8 @@ class PresensiController extends Controller
             'jam_masuk_jam' => ['nullable', 'date_format:H:i', 'required_with:jam_masuk_tanggal'],
             'jam_pulang_tanggal' => ['nullable', 'date', 'required_with:jam_pulang_jam'],
             'jam_pulang_jam' => ['nullable', 'date_format:H:i', 'required_with:jam_pulang_tanggal'],
-            'menit_terlambat' => ['nullable', 'integer', 'min:0'],
-            'keterangan' => ['nullable', 'string'],
+            'menit_terlambat' => ['nullable', 'integer', 'min:0', 'max:1440'],
+            'keterangan' => ['nullable', 'string', 'max:1000'],
         ], [
             'jam_masuk_tanggal.required_with' => 'Tanggal jam masuk wajib diisi kalau jamnya diisi.',
             'jam_masuk_jam.required_with' => 'Jam masuk wajib diisi kalau tanggalnya diisi.',
@@ -937,6 +1004,8 @@ class PresensiController extends Controller
             'jam_pulang_tanggal.required_with' => 'Tanggal jam pulang wajib diisi kalau jamnya diisi.',
             'jam_pulang_jam.required_with' => 'Jam pulang wajib diisi kalau tanggalnya diisi.',
             'jam_pulang_jam.date_format' => 'Format jam pulang harus HH:mm (WIB), mis. 17:00.',
+            'menit_terlambat.max' => 'Menit terlambat tidak boleh lebih dari 1440 menit (24 jam).',
+            'keterangan.max' => 'Keterangan maksimal 1000 karakter.',
         ]);
 
         // Menentukan apakah kolom jam masuk/pulang dikunci hanya-baca di sisi server, berlaku untuk sisi yang sudah memiliki bukti foto agar tidak dapat diubah lewat manipulasi request.
@@ -1020,14 +1089,19 @@ class PresensiController extends Controller
             ? $data['keterangan']
             : $this->keteranganOtomatisKoreksi($presensi, $data['status'], $jamMasuk, $jamPulang, $menitTerlambat);
 
-        // Memperbarui data presensi dengan hasil koreksi admin.
-        $presensi->update([
+        // Memperbarui data presensi dengan hasil koreksi admin, beserta jejak audit (siapa dan kapan) bila kolom auditnya sudah ada.
+        $atributKoreksi = [
             'status' => $data['status'],
             'jam_masuk' => $jamMasuk,
             'jam_pulang' => $jamPulang,
             'menit_terlambat' => $menitTerlambat,
             'keterangan' => $keterangan,
-        ]);
+        ];
+        if (\App\Support\Skema::punya('presensi', ['dikoreksi_oleh', 'dikoreksi_pada'])) {
+            $atributKoreksi['dikoreksi_oleh'] = $request->session()->get('auth_user.id_user');
+            $atributKoreksi['dikoreksi_pada'] = Carbon::now();
+        }
+        $presensi->update($atributKoreksi);
 
         // Menampilkan pesan sukses setelah data berhasil dikoreksi.
         Toast::success('Data presensi berhasil dikoreksi.');

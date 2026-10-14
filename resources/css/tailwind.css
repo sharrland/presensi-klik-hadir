@@ -1,0 +1,4 @@
+/* Masukan build Tailwind: lihat tailwind.config.cjs dan skrip "build:css" pada package.json. */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

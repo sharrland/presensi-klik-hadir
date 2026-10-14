@@ -27,19 +27,21 @@ class FotoProfil
             return null;
         }
 
-        static $cache = [];
-        $id = $user['id_user'];
-        if (! array_key_exists($id, $cache)) {
+        // Hasil disimpan pada request yang sedang berjalan (bukan variabel static) agar tidak bocor/basi antar request.
+        $atribut = request()->attributes;
+        if (! $atribut->has('foto_profil_url')) {
             // Ikon profil hanyalah hiasan di header: bila foto gagal dibaca (mis. kolom foto_wajah belum ada karena
             // migrasi database belum dijalankan), halaman TIDAK boleh ikut error 500 - cukup tampil tanpa foto.
             try {
-                $cache[$id] = self::untuk(Karyawan::where('id_user', $id)->first(['id_karyawan', 'foto_wajah']));
+                $atribut->set('foto_profil_url', Skema::punya('karyawan', 'foto_wajah')
+                    ? self::untuk(Karyawan::where('id_user', $user['id_user'])->first(['id_karyawan', 'foto_wajah']))
+                    : null);
             } catch (QueryException $e) {
                 Log::warning('Foto profil karyawan tidak dapat dimuat; jalankan "php artisan migrate" bila kolom foto_wajah belum ada. ' . $e->getMessage());
-                $cache[$id] = null;
+                $atribut->set('foto_profil_url', null);
             }
         }
 
-        return $cache[$id];
+        return $atribut->get('foto_profil_url');
     }
 }

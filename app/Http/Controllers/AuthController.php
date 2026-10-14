@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\SesiPengguna;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -21,16 +22,19 @@ class AuthController extends Controller
     // Menangani proses login dengan memvalidasi kredensial, memeriksa status akun, dan mengarahkan pengguna sesuai role setelah berhasil masuk.
     public function login(Request $request): RedirectResponse
     {
-        // Memastikan username/email dan password sudah diisi, dengan panjang password mengikuti rentang ketentuan yang berlaku di seluruh sistem (6-72 karakter, batas efektif enkripsi bcrypt).
+        // Memastikan username/email dan password sudah diisi. Login SENGAJA tidak menerapkan panjang minimal password: aturan minimal
+        // (8 karakter) hanya berlaku saat password dibuat/diganti, sehingga akun lama dengan password lebih pendek tetap bisa masuk
+        // (dan dibatasi hanya oleh batas maksimal 72 karakter, batas efektif enkripsi bcrypt).
         $credentials = $request->validate([
-            'username' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:6', 'max:72'],
+            'username' => ['required', 'string', 'max:100'],
+            'password' => ['required', 'string', 'max:72'],
         ]);
 
-        // Mengambil data user berdasarkan username atau email yang diinput.
-        $user = User::where('username', $credentials['username'])
-            ->orWhere('email', $credentials['username'])
-            ->first();
+        // Mengambil data user berdasarkan username lebih dulu, lalu email bila username tidak ada. Pencarian dua tahap ini
+        // membuat hasilnya pasti (username diprioritaskan) walau pada data lama ada username yang sama dengan email akun lain -
+        // sebelumnya 'username = X OR email = X' + first() memilih salah satu baris secara tidak tentu.
+        $user = User::where('username', $credentials['username'])->first()
+            ?? User::where('email', $credentials['username'])->first();
 
         // Menangani kondisi ketika akun tidak ditemukan atau password yang diinput tidak cocok.
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
@@ -57,6 +61,8 @@ class AuthController extends Controller
             'nama' => $user->nama,
             'username' => $user->username,
             'role' => $user->role,
+            // Tanda password: bila password akun diganti, sesi lain milik akun ini otomatis tidak berlaku (lihat EnsureAuthenticated).
+            'pw_sig' => SesiPengguna::tanda($user),
         ]);
 
         // Menentukan halaman tujuan redirect berdasarkan role akun: admin diarahkan ke dashboard, karyawan diarahkan ke halaman presensi.

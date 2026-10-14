@@ -3,7 +3,7 @@
 
 @push('styles')
 {{-- Memuat gaya tampilan (CSS) pustaka Leaflet untuk peta interaktif pada halaman ini. --}}
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<link rel="stylesheet" href="{{ asset('assets/vendor/leaflet/leaflet.css') }}" />
 @endpush
 
 @section('content')
@@ -162,7 +162,7 @@
 
 @push('scripts')
 {{-- Memuat pustaka Leaflet untuk menampilkan peta interaktif penentuan lokasi presensi. --}}
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="{{ asset('assets/vendor/leaflet/leaflet.js') }}"></script>
 
 <script>
     // Mengelola panel "Izin Akses Galeri" pada halaman Setting Presensi. Daftar izin yang sedang berlaku

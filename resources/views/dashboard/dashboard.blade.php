@@ -3,7 +3,7 @@
 
 @section('content')
 {{-- Memuat pustaka Chart.js untuk menampilkan grafik statistik presensi dan distribusi jabatan. --}}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4"></script>
+<script src="{{ asset('assets/vendor/chartjs/chart.umd.min.js') }}"></script>
 
 {{-- Menampilkan judul halaman dashboard beserta filter periode (bulan dan tahun) untuk data yang ditampilkan. --}}
 <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">

@@ -1,6 +1,5 @@
 <?php
 
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -8,12 +7,8 @@ use Illuminate\Support\Facades\Route;
 | API Routes
 |--------------------------------------------------------------------------
 |
-| Here is where you can register API routes for your application. These
-| routes are loaded by the RouteServiceProvider and all of them will
-| be assigned to the "api" middleware group. Make something great!
+| Aplikasi ini tidak menyediakan API. Rute contoh bawaan '/api/user' (auth:sanctum) sengaja dihapus: tabel
+| personal_access_tokens sudah dibuang oleh migrasi pembersihan, sehingga request ber-Bearer token ke rute itu
+| menyebabkan error 500. Tambahkan rute API di sini hanya bila memang dibutuhkan (dan pulihkan tabel token Sanctum).
 |
 */
-
-Route::middleware('auth:sanctum')->get('/user', function (Request $request) {
-    return $request->user();
-});

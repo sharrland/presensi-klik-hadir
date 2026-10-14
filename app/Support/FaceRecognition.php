@@ -102,6 +102,12 @@ class FaceRecognition
     // - wajah tidak terdeteksi / data wajah tidak valid / gagal      -> [Tidak Dapat Diverifikasi, null]
     // - jarak <= ambang                                              -> [Terverifikasi, jarak]
     // - jarak > ambang                                               -> [Tidak Terverifikasi, jarak]
+    // Ambang jarak di bawah mana descriptor dianggap identik/disalin (0 = pemeriksaan dimatikan).
+    public static function ambangIdentik(): float
+    {
+        return (float) config('face.ambang_identik', 0.02);
+    }
+
     public static function tentukan(?string $referensi, mixed $probe, bool $adaFoto): array
     {
         if (! $adaFoto) {
@@ -116,6 +122,13 @@ class FaceRecognition
         }
 
         $jarak = round(self::jarak($ref, $prb), 4);
+
+        // Descriptor yang praktis IDENTIK dengan referensi tidak wajar: dua foto berbeda dari orang yang sama selalu menghasilkan jarak
+        // beda tipis (umumnya > 0,1). Jarak mendekati 0 menandakan descriptor foto referensi disalin lalu dikirim ulang (bukan hasil
+        // ekstraksi foto presensi) sehingga ditandai Tidak Terverifikasi untuk ditinjau admin. Ambang diatur di config/face.php.
+        if ($jarak < self::ambangIdentik()) {
+            return [self::TIDAK_TERVERIFIKASI, $jarak];
+        }
 
         return [$jarak <= self::ambang() ? self::TERVERIFIKASI : self::TIDAK_TERVERIFIKASI, $jarak];
     }

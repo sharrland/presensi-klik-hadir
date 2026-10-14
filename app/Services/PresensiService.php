@@ -567,11 +567,7 @@ class PresensiService
     // jam mulai lembur.
     public function jamSelesaiLemburDisetujuiUntuk(Presensi $presensi): ?Carbon
     {
-        $izin = Izin::where('id_karyawan', $presensi->id_karyawan)
-            ->where('jenis', 'Lembur')
-            ->where('status', 'Disetujui')
-            ->whereDate('tanggal_mulai', $presensi->tanggal)
-            ->first();
+        $izin = $this->lemburDisetujuiUntuk((int) $presensi->id_karyawan, $presensi->tanggal->toDateString());
 
         // Memastikan ada pengajuan lembur disetujui dengan jam selesai terisi sebelum dihitung.
         if (! $izin || ! $izin->jam_selesai) {
@@ -590,6 +586,60 @@ class PresensiService
         }
 
         return $selesai;
+    }
+
+    // Cache pengajuan Lembur yang sudah Disetujui, per karyawan (id_karyawan => [tanggal "Y-m-d" => Izin]). Pengajuan lembur satu
+    // karyawan dimuat SEKALI lalu dipakai untuk seluruh baris presensinya, sehingga menghitung status ratusan baris (Riwayat Presensi,
+    // Dashboard, Rekap) tidak lagi melakukan satu query lembur per baris (N+1) - lihat statusTampilan()/pulangAwal().
+    private array $cacheLembur = [];
+
+    // Penanda kapan/untuk request mana cache di atas dibuat; cache hanya berlaku singkat dan untuk satu request, agar tidak basi.
+    private ?int $cacheLemburRequestId = null;
+
+    private float $cacheLemburWaktu = 0.0;
+
+    // Mengosongkan cache lembur (dipanggil setelah pengajuan lembur disetujui/ditolak/diubah pada request yang sama).
+    public function lupakanCacheLembur(): void
+    {
+        $this->cacheLembur = [];
+        $this->cacheLemburRequestId = null;
+    }
+
+    // Mengambil pengajuan Lembur Disetujui milik satu karyawan pada satu tanggal (atau null), memakai cache per karyawan.
+    private function lemburDisetujuiUntuk(int $idKaryawan, string $tanggal): ?Izin
+    {
+        $idRequest = spl_object_id(request());
+        if ($this->cacheLemburRequestId !== $idRequest || (microtime(true) - $this->cacheLemburWaktu) > 5.0) {
+            $this->cacheLembur = [];
+            $this->cacheLemburRequestId = $idRequest;
+            $this->cacheLemburWaktu = microtime(true);
+        }
+
+        if (! array_key_exists($idKaryawan, $this->cacheLembur)) {
+            $this->cacheLembur[$idKaryawan] = Izin::where('id_karyawan', $idKaryawan)
+                ->where('jenis', 'Lembur')
+                ->where('status', 'Disetujui')
+                ->orderBy('id_izin')
+                ->get()
+                ->groupBy(fn (Izin $izin) => $izin->tanggal_mulai->toDateString())
+                ->map(fn ($grup) => $grup->first())
+                ->all();
+        }
+
+        return $this->cacheLembur[$idKaryawan][$tanggal] ?? null;
+    }
+
+    // Menghapus kolom hasil verifikasi wajah dari atribut presensi bila kolomnya belum ada di database (migrasi Face Recognition
+    // belum dijalankan), supaya presensi masuk/pulang tetap tersimpan alih-alih gagal dengan error "Unknown column".
+    private function saringKolomWajah(array $atribut): array
+    {
+        $kolom = ['status_wajah_masuk', 'jarak_wajah_masuk', 'status_wajah_pulang', 'jarak_wajah_pulang'];
+
+        if (\App\Support\Skema::punya('presensi', $kolom)) {
+            return $atribut;
+        }
+
+        return array_diff_key($atribut, array_flip($kolom));
     }
 
     // Menyimpan data Presensi Masuk karyawan pada waktu saat ini, sekaligus menentukan status Hadir/Terlambat dan menghitung menit keterlambatan berdasarkan toleransi shift.
@@ -672,16 +722,16 @@ class PresensiService
 
             // Memperbarui baris presensi yang sudah ada (mis. baris 'Alpha' yang sudah lebih dulu tercatat untuk tanggal ini).
             if ($presensi) {
-                $presensi->update($atribut);
+                $presensi->update($this->saringKolomWajah($atribut));
 
                 return $presensi;
             }
 
             // Menyimpan baris Presensi baru untuk shift-day ini dengan jam masuk, status kehadiran, foto, dan koordinat lokasi.
-            return Presensi::create(array_merge($atribut, [
+            return Presensi::create($this->saringKolomWajah(array_merge($atribut, [
                 'id_karyawan' => $karyawan->id_karyawan,
                 'tanggal' => $acuan->toDateString(),
-            ]));
+            ])));
         });
     }
 
@@ -717,7 +767,7 @@ class PresensiService
                     return $presensi;
                 }
 
-                $presensi->update([
+                $presensi->update($this->saringKolomWajah([
                     'jam_pulang' => $now,
                     'foto_pulang' => $foto,
                     'sumber_foto_pulang' => $sumberFoto,
@@ -728,13 +778,13 @@ class PresensiService
                     'jarak_wajah_pulang' => $jarakWajah,
                     'latitude_pulang' => $lat,
                     'longitude_pulang' => $lon,
-                ]);
+                ]));
 
                 return $presensi;
             }
 
             // Menyimpan baris presensi baru berstatus 'Alpha' ketika karyawan presensi pulang tanpa pernah presensi masuk sebelumnya.
-            return Presensi::create([
+            return Presensi::create($this->saringKolomWajah([
                 'id_karyawan' => $karyawan->id_karyawan,
                 'id_shift' => $shift->id_shift,
                 'tanggal' => $acuan->toDateString(),
@@ -750,7 +800,7 @@ class PresensiService
                 'jarak_wajah_pulang' => $jarakWajah,
                 'latitude_pulang' => $lat,
                 'longitude_pulang' => $lon,
-            ]);
+            ]));
         });
     }
 
@@ -801,6 +851,12 @@ class PresensiService
     {
         $ditandai = 0;
 
+        // Mengambil SEKALI id karyawan yang sudah punya baris presensi pada tanggal ini (dari sumber mana pun), sebagai pengganti
+        // query exists() untuk setiap pasangan karyawan-hari - sebelumnya N karyawan x 14 hari = ratusan query setiap kali penanda berjalan.
+        $sudahPunyaBaris = Presensi::whereDate('tanggal', $tanggal->toDateString())
+            ->pluck('id_karyawan')
+            ->flip();
+
         foreach ($karyawanAktif as $karyawan) {
             // Melewati karyawan yang tanggal presensi yang diperiksa masih sebelum tanggal masuknya, karena riwayat presensi baru berjalan sejak tanggal masuk karyawan.
             if ($karyawan->tanggal_masuk && $tanggal->lt($karyawan->tanggal_masuk)) {
@@ -817,11 +873,7 @@ class PresensiService
             }
 
             // Memastikan belum ada baris presensi untuk karyawan pada tanggal ini, dari sumber mana pun.
-            $sudahAda = Presensi::where('id_karyawan', $karyawan->id_karyawan)
-                ->whereDate('tanggal', $tanggal->toDateString())
-                ->exists();
-
-            if ($sudahAda) {
+            if ($sudahPunyaBaris->has($karyawan->id_karyawan)) {
                 continue;
             }
 
@@ -849,12 +901,17 @@ class PresensiService
             // "Tidak presensi masuk." selagi sedang berlangsung, atau "Tidak presensi." / "Terlambat X menit,
             // Tidak presensi pulang." dst begitu final), konsisten dengan tabel kondisi Riwayat Presensi;
             // kolom ini baru terisi apabila admin melakukan Koreksi Presensi manual.
-            Presensi::create([
-                'id_karyawan' => $karyawan->id_karyawan,
-                'id_shift' => $karyawan->id_shift,
-                'tanggal' => $tanggal->toDateString(),
-                'status' => 'Alpha',
-            ]);
+            try {
+                Presensi::create([
+                    'id_karyawan' => $karyawan->id_karyawan,
+                    'id_shift' => $karyawan->id_shift,
+                    'tanggal' => $tanggal->toDateString(),
+                    'status' => 'Alpha',
+                ]);
+            } catch (\Illuminate\Database\UniqueConstraintViolationException) {
+                // Karyawan baru saja presensi (request lain menyisipkan baris setelah pengecekan di atas): tidak perlu ditandai.
+                continue;
+            }
 
             $ditandai++;
         }

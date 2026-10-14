@@ -26,13 +26,23 @@ class Pengaturan extends Model
     // Mengambil baris pengaturan aktif (id tetap 1), dan membuatnya otomatis dengan nilai default apabila belum pernah ada.
     public static function aktif(): self
     {
-        return static::query()->firstOrCreate(['id' => 1]);
+        $pengaturan = static::query()->firstOrCreate(['id' => 1]);
+
+        // Baris yang baru dibuat hanya memuat atribut yang dikirim (id); nilai bawaan kolom dari database baru terisi setelah
+        // dimuat ulang. Tanpa ini radius_nilai bernilai null sehingga radiusMeter() melempar TypeError dan halaman Presensi error 500.
+        if ($pengaturan->wasRecentlyCreated) {
+            $pengaturan->refresh();
+        }
+
+        return $pengaturan;
     }
 
     // Menghitung nilai radius lokasi presensi dalam satuan meter, dikonversi dari satuan Kilometer apabila diperlukan.
     public function radiusMeter(): float
     {
-        return $this->radius_satuan === 'Kilometer' ? $this->radius_nilai * 1000 : $this->radius_nilai;
+        $nilai = (float) ($this->radius_nilai ?? 0);
+
+        return $this->radius_satuan === 'Kilometer' ? $nilai * 1000 : $nilai;
     }
 
     // Menghitung jarak lurus (meter) antara lokasi yang dikonfigurasi admin dan koordinat yang diberikan, menggunakan formula Haversine.
@@ -51,21 +61,5 @@ class Pengaturan extends Model
             + cos(deg2rad($this->latitude)) * cos(deg2rad($lat)) * sin($dLon / 2) ** 2;
 
         return $bumiMeter * (2 * atan2(sqrt($a), sqrt(1 - $a)));
-    }
-
-    // Menentukan apakah suatu koordinat berada dalam radius yang dikonfigurasi; dianggap tidak dibatasi jika fitur radius nonaktif atau lokasi belum diatur.
-    public function dalamRadius(?float $lat, ?float $lon): bool
-    {
-        // Menangani kondisi ketika fitur radius nonaktif atau lokasi acuan belum diatur, sehingga tidak ada pembatasan.
-        if (! $this->gunakan_radius_lokasi || $this->latitude === null || $this->longitude === null) {
-            return true;
-        }
-
-        // Menangani kondisi ketika koordinat yang diperiksa tidak tersedia.
-        if ($lat === null || $lon === null) {
-            return false;
-        }
-
-        return $this->jarakDariLokasi($lat, $lon) <= $this->radiusMeter();
     }
 }

@@ -9,6 +9,8 @@ use App\Models\Presensi;
 use App\Models\User;
 use App\Services\PresensiService;
 use App\Support\LiburMendadak;
+use App\Support\Skema;
+use App\Support\Toast;
 use Illuminate\Http\Request;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Carbon;
@@ -46,6 +48,19 @@ class DashboardController extends Controller
     // Menyusun seluruh data yang dibutuhkan halaman Dashboard admin: kartu ringkasan, grafik statistik, distribusi jabatan, leaderboard, dan tabel detail presensi sesuai periode yang dipilih.
     private function admin(Request $request): View
     {
+        // Memperingatkan admin bila database belum diperbarui (migrasi baru belum dijalankan): fitur terkait dilewati secara aman,
+        // tetapi admin perlu tahu agar menjalankan "php artisan migrate".
+        $fiturBelumAktif = [];
+        if (! Skema::punya('karyawan', ['foto_wajah', 'face_descriptor']) || ! Skema::punya('presensi', ['status_wajah_masuk', 'jarak_wajah_masuk', 'status_wajah_pulang', 'jarak_wajah_pulang'])) {
+            $fiturBelumAktif[] = 'Face Recognition';
+        }
+        if (! Skema::punya('izin', ['diputuskan_oleh', 'diputuskan_pada']) || ! Skema::punya('presensi', ['dikoreksi_oleh', 'dikoreksi_pada'])) {
+            $fiturBelumAktif[] = 'jejak audit keputusan/koreksi';
+        }
+        if ($fiturBelumAktif) {
+            Toast::warning('Database belum diperbarui: fitur ' . implode(' dan ', $fiturBelumAktif) . ' belum aktif. Jalankan perintah "php artisan migrate" di folder project.');
+        }
+
         $tahunTersedia = $this->tahunTersedia();
         $tahun = $this->tahunDipilih($request, $tahunTersedia);
         $bulan = $this->bulanDipilih($request); // null = "Semua Bulan" (satu tahun penuh)

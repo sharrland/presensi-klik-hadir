@@ -8,9 +8,8 @@
 <link rel="icon" type="image/x-icon" href="{{ asset('favicon.ico') }}">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block">
-<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-<script src="{{ asset('assets/js/tailwind-config.js') }}"></script>
 <link rel="stylesheet" href="{{ asset('assets/css/app.css') }}">
+<link rel="stylesheet" href="{{ asset('assets/css/tailwind.css') }}">
 </head>
 <body class="bg-surface h-full text-on-surface">
     <div class="min-h-screen flex items-center justify-center px-4 py-10">

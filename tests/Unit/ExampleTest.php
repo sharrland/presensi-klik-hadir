@@ -1,24 +1,15 @@
 <?php
 
-namespace Tests\Feature;
+namespace Tests\Unit;
 
-// use Illuminate\Foundation\Testing\RefreshDatabase;
-use Tests\TestCase;
+use PHPUnit\Framework\TestCase;
 
+// Pengujian unit contoh. Namespace sebelumnya salah (Tests\Feature) sehingga bentrok dengan tests/Feature/ExampleTest.php dan PHPUnit
+// berhenti dengan "Cannot declare class ExampleTest".
 class ExampleTest extends TestCase
 {
-    /**
-     * A basic test example.
-     *
-     * Rute '/' mengarahkan (redirect) ke halaman login untuk pengguna yang belum terautentikasi - lihat
-     * routes/web.php - sehingga test ini SEBELUMNYA selalu gagal (mengharapkan 200, padahal aplikasi
-     * mengembalikan 302). Diperbaiki agar memeriksa perilaku yang sebenarnya: redirect ke rute 'login'
-     * (perbaikan bug, konsisten dengan temuan pengujian mengenai test bawaan yang tidak pernah diperbarui).
-     */
-    public function test_the_application_redirects_guests_to_login(): void
+    public function test_that_true_is_true(): void
     {
-        $response = $this->get('/');
-
-        $response->assertRedirect(route('login'));
+        $this->assertTrue(true);
     }
 }

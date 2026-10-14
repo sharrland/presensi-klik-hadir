@@ -45,7 +45,7 @@ class ShiftController extends Controller
     // Menangani proses penyimpanan data Shift baru setelah data tervalidasi.
     public function store(Request $request): RedirectResponse
     {
-        $data = $this->validated($request);
+        $data = $this->validated($request, null);
 
         // Menyimpan data Shift baru ke dalam database.
         $shift = Shift::create($data);
@@ -67,7 +67,18 @@ class ShiftController extends Controller
     // Menangani proses pembaruan data Shift setelah data tervalidasi.
     public function update(Request $request, Shift $shift): RedirectResponse
     {
-        $data = $this->validated($request);
+        $data = $this->validated($request, $shift);
+
+        // Menolak penonaktifan shift yang masih dipakai karyawan aktif: karyawan akan tetap memakai shift nonaktif tanpa disadari
+        // admin. Admin diminta memindahkan karyawan ke shift lain lebih dulu.
+        if ($data['status'] === 'nonaktif' && $shift->status !== 'nonaktif') {
+            $dipakai = $shift->karyawan()->whereHas('user', fn ($q) => $q->where('status', 'aktif'))->count();
+            if ($dipakai > 0) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'status' => "Shift tidak dapat dinonaktifkan karena masih dipakai {$dipakai} karyawan aktif. Pindahkan karyawan tersebut ke shift lain terlebih dahulu.",
+                ]);
+            }
+        }
 
         // Memperbarui data Shift dengan data yang sudah divalidasi.
         $shift->update($data);
@@ -113,11 +124,12 @@ class ShiftController extends Controller
     }
 
     // Memvalidasi dan menyusun data Shift dari request, termasuk memastikan konsistensi jam masuk/pulang. Buffer awal/akhir dan toleransi keterlambatan kini bersifat opsional dan selalu berlaku (tidak lagi bergantung pada toggle Batas Waktu Presensi), dan shift tidak lagi memiliki aturan rentang jam lembur sendiri.
-    private function validated(Request $request): array
+    private function validated(Request $request, ?Shift $shift = null): array
     {
         // Memastikan seluruh data Shift valid; buffer awal/akhir dan toleransi keterlambatan bersifat opsional.
+        // Nama shift wajib unik (konsisten dengan nama jabatan) agar dropdown tidak berisi dua shift bernama sama.
         $data = $request->validate([
-            'nama_shift' => ['required', 'string', 'max:50'],
+            'nama_shift' => ['required', 'string', 'max:50', \Illuminate\Validation\Rule::unique('shift', 'nama_shift')->ignore($shift?->id_shift, 'id_shift')],
             'status' => ['required', 'in:aktif,nonaktif'],
             'jam_masuk' => ['required', 'date_format:H:i'],
             'jam_pulang' => ['required', 'date_format:H:i'],
@@ -136,6 +148,26 @@ class ShiftController extends Controller
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'jam_pulang' => 'Jam pulang harus lebih besar dari jam masuk.',
             ]);
+        }
+
+        // Memastikan buffer dan toleransi masuk akal terhadap jadwal shift:
+        // - buffer awal tidak boleh membuat jendela presensi masuk dimulai sebelum 00:00 (jendela presensi dihitung dalam satu hari kalender,
+        //   sehingga buffer yang melewati tengah malam tidak pernah berfungsi sebagaimana diharapkan);
+        // - buffer akhir dan toleransi tidak boleh lebih besar dari durasi shift (tombol Presensi Pulang bisa terbuka sebelum jam masuk).
+        $menitMasuk = ((int) $jamMasuk->format('H')) * 60 + (int) $jamMasuk->format('i');
+        $durasi = $jamPulang->diffInMinutes($jamMasuk);
+        $galat = [];
+        if (($data['buffer_awal'] ?? 0) > $menitMasuk) {
+            $galat['buffer_awal'] = "Buffer awal melewati tengah malam (jam masuk {$data['jam_masuk']} hanya menyisakan {$menitMasuk} menit sejak 00:00). Kurangi buffer awal atau majukan jam masuk.";
+        }
+        if (($data['buffer_akhir'] ?? 0) > $durasi) {
+            $galat['buffer_akhir'] = "Buffer akhir tidak boleh lebih besar dari durasi shift ({$durasi} menit).";
+        }
+        if (($data['toleransi'] ?? 0) > $durasi) {
+            $galat['toleransi'] = "Toleransi tidak boleh lebih besar dari durasi shift ({$durasi} menit).";
+        }
+        if ($galat) {
+            throw \Illuminate\Validation\ValidationException::withMessages($galat);
         }
 
         return $data;

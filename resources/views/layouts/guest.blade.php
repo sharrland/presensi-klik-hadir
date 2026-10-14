@@ -11,8 +11,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('apple-touch-icon.png') }}">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block">
-<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script src="{{ asset('assets/vendor/sweetalert2/sweetalert2.all.min.js') }}"></script>
 {{-- Query string versi (mtime file) pada asset LOKAL, dan Alpine.js disajikan lokal
      (public/assets/js/alpinejs.min.js) alih-alih dari CDN - lihat komentar lengkap pada
      alasannya di resources/views/layouts/app.blade.php, tepat sebelum baris Alpine yang sama
@@ -23,9 +22,10 @@
     $assetV = fn (string $path) => asset($path) . '?v=' . (file_exists(public_path($path)) ? filemtime(public_path($path)) : time());
 @endphp
 <script src="{{ $assetV('assets/js/app.js') }}" defer></script>
-<script src="{{ $assetV('assets/js/tailwind-config.js') }}"></script>
 <script src="{{ $assetV('assets/js/alpinejs.min.js') }}" defer></script>
 <link rel="stylesheet" href="{{ $assetV('assets/css/app.css') }}">
+{{-- Tailwind hasil build lokal (menggantikan Tailwind Play CDN); dimuat setelah app.css agar urutan cascade sama seperti sebelumnya. --}}
+<link rel="stylesheet" href="{{ $assetV('assets/css/tailwind.css') }}">
 </head>
 <body class="bg-surface h-full overflow-hidden flex items-stretch justify-center text-on-surface">
     {{-- Menampilkan konten halaman spesifik (mis. halaman login) yang menggunakan layout guest ini. --}}

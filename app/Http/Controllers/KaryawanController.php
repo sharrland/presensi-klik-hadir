@@ -7,16 +7,18 @@ use App\Models\Karyawan;
 use App\Models\Shift;
 use App\Models\User;
 use App\Services\PresensiService;
+use App\Support\AturanAkun;
 use App\Support\FaceRecognition;
 use App\Support\SearchTerm;
+use App\Support\Skema;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 // Digunakan untuk mengelola data master Karyawan beserta akun login, jabatan, dan shift-nya, meliputi daftar, tambah, ubah, lihat detail, dan hapus data.
@@ -88,25 +90,31 @@ class KaryawanController extends Controller
     // Menangani proses penyimpanan data Karyawan baru beserta akun login yang menyertainya, dilakukan dalam satu transaksi database.
     public function store(Request $request): RedirectResponse
     {
-        // Memastikan data karyawan dan akun login valid, termasuk username/email unik dan password memenuhi panjang minimal 6 dan maksimal 72 karakter (batas efektif enkripsi bcrypt).
+        // Menyeragamkan penulisan No. HP (spasi/tanda hubung dibuang) sebelum divalidasi.
+        $request->merge(['no_hp' => AturanAkun::normalisasiNoHp($request->input('no_hp'))]);
+
+        // Memastikan data karyawan dan akun login valid, termasuk username/email unik, password 8-72 karakter (batas efektif enkripsi bcrypt),
+        // serta jabatan/shift yang dipilih berstatus aktif.
         $data = $request->validate([
             'nama' => ['required', 'string', 'max:100'],
-            'username' => ['required', 'string', 'max:50', 'unique:user,username'],
-            'email' => ['required', 'email', 'max:100', 'unique:user,email'],
+            'username' => AturanAkun::username(),
+            'email' => AturanAkun::email(),
             'password' => ['required', 'string', 'min:8', 'max:72'],
-            'id_jabatan' => ['required', 'exists:jabatan,id_jabatan'],
-            'id_shift' => ['required', 'exists:shift,id_shift'],
-            'no_hp' => ['nullable', 'string', 'regex:/^[0-9]{9,13}$/'],
-            'alamat' => ['nullable', 'string'],
-            'tanggal_masuk' => ['required', 'date'],
+            'id_jabatan' => ['required', Rule::exists('jabatan', 'id_jabatan')->where('status', 'aktif')],
+            'id_shift' => ['required', Rule::exists('shift', 'id_shift')->where('status', 'aktif')],
+            'no_hp' => ['nullable', 'string', 'regex:' . AturanAkun::POLA_NO_HP],
+            'alamat' => ['nullable', 'string', 'max:500'],
+            'tanggal_masuk' => ['required', 'date', 'before_or_equal:today'],
             // Status akun wajib dipilih admin saat menambah karyawan (Aktif/Nonaktif), sama seperti pada form edit.
             'status' => ['required', 'in:aktif,nonaktif'],
             // Foto karyawan = data referensi Face Recognition (hanya JPG/PNG, maks 5MB; hanya admin yang dapat mengubahnya).
             // face_descriptor = sidik wajah foto tsb hasil ekstraksi di browser admin (JSON 128 angka).
             'foto' => ['nullable', 'file', 'mimes:jpg,jpeg,png', 'mimetypes:image/jpeg,image/png', 'max:5120'],
             'face_descriptor' => ['nullable', 'string', 'max:8000'],
-        ], [
-            'no_hp.regex' => 'No. HP harus berupa angka, 9-13 digit.',
+        ], AturanAkun::pesan() + [
+            'id_jabatan.exists' => 'Jabatan yang dipilih tidak aktif atau tidak ditemukan.',
+            'id_shift.exists' => 'Shift yang dipilih tidak aktif atau tidak ditemukan.',
+            'tanggal_masuk.before_or_equal' => 'Tanggal masuk tidak boleh lebih dari hari ini.',
             'foto.mimes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
             'foto.mimetypes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
             'foto.max' => 'Ukuran foto karyawan maksimal 5MB.',
@@ -188,25 +196,33 @@ class KaryawanController extends Controller
     {
         $karyawan->load('user');
 
+        // Menyeragamkan penulisan No. HP (spasi/tanda hubung dibuang) sebelum divalidasi.
+        $request->merge(['no_hp' => AturanAkun::normalisasiNoHp($request->input('no_hp'))]);
+
         // Memastikan data karyawan dan akun login valid, dengan username/email unik (mengecualikan data ini sendiri) dan password bersifat opsional saat pembaruan.
+        // Jabatan/shift harus aktif, kecuali nilai yang sedang dipakai karyawan ini (agar karyawan dengan shift nonaktif tetap bisa diedit tanpa mengganti shift).
+        $idJabatanLama = $karyawan->id_jabatan;
+        $idShiftLama = $karyawan->id_shift;
         $data = $request->validate([
             'nama' => ['required', 'string', 'max:100'],
-            'username' => ['required', 'string', 'max:50', 'unique:user,username,' . $karyawan->id_user . ',id_user'],
-            'email' => ['required', 'email', 'max:100', 'unique:user,email,' . $karyawan->id_user . ',id_user'],
+            'username' => AturanAkun::username($karyawan->id_user, $request->input('username') !== $karyawan->user->username),
+            'email' => AturanAkun::email($karyawan->id_user),
             'password' => ['nullable', 'string', 'min:8', 'max:72'],
-            'id_jabatan' => ['required', 'exists:jabatan,id_jabatan'],
-            'id_shift' => ['required', 'exists:shift,id_shift'],
-            'no_hp' => ['nullable', 'string', 'regex:/^[0-9]{9,13}$/'],
-            'alamat' => ['nullable', 'string'],
-            'tanggal_masuk' => ['required', 'date'],
+            'id_jabatan' => ['required', Rule::exists('jabatan', 'id_jabatan')->where(fn ($q) => $q->where('status', 'aktif')->orWhere('id_jabatan', $idJabatanLama))],
+            'id_shift' => ['required', Rule::exists('shift', 'id_shift')->where(fn ($q) => $q->where('status', 'aktif')->orWhere('id_shift', $idShiftLama))],
+            'no_hp' => ['nullable', 'string', 'regex:' . AturanAkun::POLA_NO_HP],
+            'alamat' => ['nullable', 'string', 'max:500'],
+            'tanggal_masuk' => ['required', 'date', 'before_or_equal:today'],
             'status' => ['required', 'in:aktif,nonaktif'],
             // Foto karyawan = data referensi Face Recognition (hanya JPG/PNG, maks 5MB; hanya admin yang dapat mengubahnya).
             // face_descriptor = sidik wajah foto tsb hasil ekstraksi di browser admin (JSON 128 angka).
             'foto' => ['nullable', 'file', 'mimes:jpg,jpeg,png', 'mimetypes:image/jpeg,image/png', 'max:5120'],
             'face_descriptor' => ['nullable', 'string', 'max:8000'],
             'hapus_foto' => ['nullable', 'boolean'],
-        ], [
-            'no_hp.regex' => 'No. HP harus berupa angka, 9-13 digit.',
+        ], AturanAkun::pesan() + [
+            'id_jabatan.exists' => 'Jabatan yang dipilih tidak aktif atau tidak ditemukan.',
+            'id_shift.exists' => 'Shift yang dipilih tidak aktif atau tidak ditemukan.',
+            'tanggal_masuk.before_or_equal' => 'Tanggal masuk tidak boleh lebih dari hari ini.',
             'foto.mimes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
             'foto.mimetypes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
             'foto.max' => 'Ukuran foto karyawan maksimal 5MB.',
@@ -364,7 +380,7 @@ class KaryawanController extends Controller
     // Memeriksa apakah kolom foto referensi Face Recognition (foto_wajah & face_descriptor) sudah ada di tabel karyawan.
     private function kolomFotoTersedia(): bool
     {
-        return Schema::hasColumns('karyawan', ['foto_wajah', 'face_descriptor']);
+        return Skema::punya('karyawan', ['foto_wajah', 'face_descriptor']);
     }
 
     // Menghapus satu file foto referensi dari disk privat (abaikan bila path kosong).

@@ -1,5 +1,8 @@
-// Digunakan untuk mendefinisikan konfigurasi tema Tailwind CDN (warna, radius, spacing, tipografi) yang dipakai di seluruh halaman aplikasi Presensi Resto.
-tailwind.config = {
+// Konfigurasi build Tailwind CSS (mengganti Tailwind Play CDN agar halaman tidak bergantung internet dan tidak mengompilasi CSS di browser).
+// Tema (warna, radius, spacing, tipografi) dipindahkan APA ADANYA dari public/assets/js/tailwind-config.js.
+// Build: "npm install" lalu "npm run build:css" -> menghasilkan public/assets/css/tailwind.css. Jalankan ulang setiap kali class Tailwind baru
+// dipakai pada view/JS/PHP (class pada string PHP di app/ ikut dipindai karena dipakai untuk badge/status).
+const konfigurasi = {
     darkMode: "class",
     theme: {
         extend: {
@@ -38,4 +41,18 @@ tailwind.config = {
             }
         }
     }
+};
+
+module.exports = {
+    ...konfigurasi,
+    content: [
+        './resources/views/**/*.blade.php',
+        './app/**/*.php',
+        './public/assets/js/app.js',
+        './public/assets/js/face-verifier.js',
+        './public/assets/js/presensi.js',
+        './public/assets/js/sidebar.js',
+        './public/assets/js/ui.js',
+    ],
+    plugins: [require('@tailwindcss/forms'), require('@tailwindcss/container-queries')],
 };

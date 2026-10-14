@@ -28,8 +28,9 @@ Route::get('/', fn () => redirect()->route('login'));
 
 // Menampilkan halaman login untuk pengguna yang belum masuk.
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-// Menangani proses autentikasi login, dibatasi maksimal 5 percobaan per menit untuk mencegah brute force.
-Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1')->name('login.submit');
+// Menangani proses autentikasi login, dibatasi per akun+IP (lihat RateLimiter 'login' di RouteServiceProvider) untuk mencegah brute force
+// tanpa memblokir karyawan lain yang memakai jaringan yang sama.
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login')->name('login.submit');
 // Menangani proses logout dan mengakhiri sesi pengguna yang sedang login.
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
@@ -56,11 +57,11 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
         // Menampilkan halaman presensi untuk karyawan.
         Route::get('/presensi', [PresensiController::class, 'index'])->name('presensi.index');
         // Menangani proses pencatatan presensi masuk karyawan.
-        // Throttle 10/menit: menahan flood request otomatis, sekaligus cukup longgar untuk penggunaan
-        // normal (klik ganda karena koneksi lambat) - lihat Temuan #18 pada laporan audit keamanan Klik Hadir.
-        Route::post('/presensi/masuk', [PresensiController::class, 'masuk'])->middleware('throttle:10,1')->name('presensi.masuk');
+        // Throttle 10/menit PER AKUN (RateLimiter 'presensi'): menahan flood request otomatis, sekaligus cukup longgar untuk
+        // penggunaan normal (klik ganda karena koneksi lambat) dan tidak saling memblokir karyawan satu jaringan.
+        Route::post('/presensi/masuk', [PresensiController::class, 'masuk'])->middleware('throttle:presensi')->name('presensi.masuk');
         // Menangani proses pencatatan presensi pulang karyawan.
-        Route::post('/presensi/pulang', [PresensiController::class, 'pulang'])->middleware('throttle:10,1')->name('presensi.pulang');
+        Route::post('/presensi/pulang', [PresensiController::class, 'pulang'])->middleware('throttle:presensi')->name('presensi.pulang');
     });
     // Membatasi akses CRUD Hari Libur hanya untuk role admin.
     Route::middleware('role:admin')->group(function () {
@@ -105,7 +106,7 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
         // Menampilkan form pengajuan Izin/Sakit/Cuti untuk karyawan.
         Route::get('/izin/ajukan', [IzinController::class, 'create'])->name('izin.create');
         // Menangani proses penyimpanan pengajuan Izin/Sakit/Cuti dari karyawan.
-        Route::post('/izin', [IzinController::class, 'store'])->middleware('throttle:10,1')->name('izin.store');
+        Route::post('/izin', [IzinController::class, 'store'])->middleware('throttle:pengajuan')->name('izin.store');
     });
     Route::middleware('role:admin')->group(function () {
         // Menampilkan form pengajuan Lembur oleh admin untuk karyawan tertentu.
@@ -114,9 +115,9 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
         Route::post('/izin/lembur', [IzinController::class, 'storeLembur'])->name('izin.lembur.store');
     });
     // Menangani proses persetujuan pengajuan Izin/Lembur.
-    Route::post('/izin/{izin}/setujui', [IzinController::class, 'setujui'])->middleware('throttle:20,1')->name('izin.setujui');
+    Route::post('/izin/{izin}/setujui', [IzinController::class, 'setujui'])->middleware('throttle:keputusan')->name('izin.setujui');
     // Menangani proses penolakan pengajuan Izin/Lembur.
-    Route::post('/izin/{izin}/tolak', [IzinController::class, 'tolak'])->middleware('throttle:20,1')->name('izin.tolak');
+    Route::post('/izin/{izin}/tolak', [IzinController::class, 'tolak'])->middleware('throttle:keputusan')->name('izin.tolak');
 
     // Menampilkan detail serta menyediakan edit/hapus pengajuan Izin/Lembur -
     // hanya boleh selama status masih Menunggu, dan hanya oleh pihak yang

@@ -57,7 +57,7 @@
                         <td class="py-4 px-5">{{ \Illuminate\Support\Carbon::parse($item->jam_masuk)->format('H:i') }}</td>
                         <td class="py-4 px-5">{{ \Illuminate\Support\Carbon::parse($item->jam_pulang)->format('H:i') }}</td>
                         <td class="py-4 px-5 text-caption text-on-surface-variant">
-                            {{ $item->buffer_awal ?? 0 }} mnt / {{ $item->buffer_akhir ?? 0 }} mnt / {{ $item->toleransi ?? 0 }} mnt
+                            {{ $item->buffer_awal ?? 0 }} mnt / {{ $item->buffer_akhir ?? 0 }} mnt / {{ $item->toleransi ? $item->toleransi . ' mnt' : 'tanpa batas' }}
                         </td>
                         <td class="py-4 px-5">{{ $item->karyawan_count }}</td>
                         <td class="py-4 px-5">

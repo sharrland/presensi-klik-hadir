@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\AturanAkun;
+use App\Support\SesiPengguna;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -29,9 +31,9 @@ class ProfilController extends Controller
         // Memastikan nama, username, dan email valid, serta username dan email tidak dipakai akun lain.
         $data = $request->validate([
             'nama' => ['required', 'string', 'max:100'],
-            'username' => ['required', 'string', 'max:50', 'unique:user,username,' . $user->id_user . ',id_user'],
-            'email' => ['required', 'email', 'max:100', 'unique:user,email,' . $user->id_user . ',id_user'],
-        ]);
+            'username' => AturanAkun::username($user->id_user),
+            'email' => AturanAkun::email($user->id_user),
+        ], AturanAkun::pesan());
 
         // Memperbarui data profil akun dengan data yang sudah divalidasi.
         $user->update($data);
@@ -54,7 +56,10 @@ class ProfilController extends Controller
         // Memastikan password saat ini diisi dan password baru memenuhi panjang minimal 6 dan maksimal 72 karakter (batas efektif enkripsi bcrypt), serta sudah dikonfirmasi.
         $data = $request->validate([
             'current_password' => ['required', 'string'],
-            'password' => ['required', 'string', 'min:8', 'max:72', 'confirmed'],
+            // Password baru wajib berbeda dari password saat ini.
+            'password' => ['required', 'string', 'min:8', 'max:72', 'confirmed', 'different:current_password'],
+        ], [
+            'password.different' => 'Password baru harus berbeda dari password saat ini.',
         ]);
 
         // Menangani kondisi ketika password saat ini yang diinput tidak cocok dengan password tersimpan.
@@ -68,6 +73,10 @@ class ProfilController extends Controller
         // Menyimpan password baru dalam bentuk terenkripsi.
         $user->password = Hash::make($data['password']);
         $user->save();
+
+        // Memperbarui tanda password pada sesi ini (sesi lain milik akun yang sama otomatis berakhir) dan mengganti ID sesi.
+        $request->session()->put('auth_user.pw_sig', SesiPengguna::tanda($user));
+        $request->session()->regenerate();
 
         // Menampilkan pesan sukses setelah password berhasil diperbarui.
         Toast::success('Password berhasil diperbarui.');

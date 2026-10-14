@@ -130,7 +130,7 @@ class IzinController extends Controller
             'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai', $this->aturanRentangMaksimal()],
             'jam_mulai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam'],
             'jam_selesai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam', 'after:jam_mulai'],
-            'alasan' => ['nullable', 'string'],
+            'alasan' => ['nullable', 'string', 'max:1000'],
             // Bukti hanya boleh berupa GAMBAR (JPG/PNG), maksimal 3 gambar, masing-masing maksimal 5MB.
             'bukti' => ['nullable', 'array', 'max:' . Izin::MAKS_BUKTI],
             'bukti.*' => ['file', 'mimes:jpg,jpeg,png', 'mimetypes:image/jpeg,image/png', 'max:5120'],
@@ -151,6 +151,11 @@ class IzinController extends Controller
         // Memastikan aturan tambahan durasi "Jam" terpenuhi (hanya untuk Izin/Sakit, satu tanggal saja, dan jam
         // mulai/selesai berada dalam rentang jam shift karyawan) sebelum data disimpan.
         if ($error = $this->validasiDurasiJam($data, $karyawan->shift)) {
+            return back()->withInput()->with('toast', ['type' => 'error', 'message' => $error]);
+        }
+
+        // Memastikan pengajuan memenuhi kebijakan (batas mundur tanggal, alasan wajib, jatah Cuti) - lihat config/presensi.php.
+        if ($error = $this->validasiKebijakan($data)) {
             return back()->withInput()->with('toast', ['type' => 'error', 'message' => $error]);
         }
 
@@ -230,13 +235,14 @@ class IzinController extends Controller
     {
         // Memastikan data pengajuan lembur valid, termasuk karyawan, tanggal, shift, dan rentang jam lembur. Shift tidak lagi memiliki aturan rentang lembur sendiri, sehingga jam mulai dan selesai lembur selalu wajib diisi manual.
         $data = $request->validate([
-            'id_karyawan' => ['required', 'integer', 'exists:karyawan,id_karyawan'],
-            'tanggal_lembur' => ['required', 'date'],
+            'id_karyawan' => ['required', 'integer', $this->aturanKaryawanAktif()],
+            // Tanggal lembur tidak boleh lampau: lembur lampau langsung kedaluwarsa (karyawan tidak bisa lagi menyetujuinya, hanya menolak).
+            'tanggal_lembur' => ['required', 'date', 'after_or_equal:today'],
             'id_shift' => ['required', 'integer', 'exists:shift,id_shift'],
             'mulai_lembur' => ['required', 'date_format:H:i'],
             'selesai_lembur' => ['required', 'date_format:H:i'],
-            'alasan' => ['nullable', 'string'],
-        ]);
+            'alasan' => ['nullable', 'string', 'max:1000'],
+        ], $this->pesanValidasiLembur());
 
         $karyawan = Karyawan::findOrFail($data['id_karyawan']);
         $tanggalLembur = Carbon::parse($data['tanggal_lembur']);
@@ -363,7 +369,7 @@ class IzinController extends Controller
             'tanggal_selesai' => ['required', 'date', 'after_or_equal:tanggal_mulai', $this->aturanRentangMaksimal()],
             'jam_mulai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam'],
             'jam_selesai' => ['nullable', 'date_format:H:i', 'required_if:durasi,Jam', 'after:jam_mulai'],
-            'alasan' => ['nullable', 'string'],
+            'alasan' => ['nullable', 'string', 'max:1000'],
             // Bukti baru (gambar JPG/PNG, masing-masing maks 5MB) ditambahkan ke bukti yang masih dipertahankan; total maksimal 3 gambar.
             'bukti' => ['nullable', 'array', 'max:' . Izin::MAKS_BUKTI],
             'bukti.*' => ['file', 'mimes:jpg,jpeg,png', 'mimetypes:image/jpeg,image/png', 'max:5120'],
@@ -390,6 +396,11 @@ class IzinController extends Controller
         // Memastikan aturan tambahan durasi "Jam" terpenuhi (hanya untuk Izin/Sakit, satu tanggal saja, dan jam
         // mulai/selesai berada dalam rentang jam shift karyawan pemilik ajuan) sebelum data diperbarui.
         if ($error = $this->validasiDurasiJam($data, $karyawanIzin?->shift)) {
+            return back()->withInput()->with('toast', ['type' => 'error', 'message' => $error]);
+        }
+
+        // Memastikan pengajuan memenuhi kebijakan (batas mundur tanggal, alasan wajib, jatah Cuti) - lihat config/presensi.php.
+        if ($error = $this->validasiKebijakan($data, $izin)) {
             return back()->withInput()->with('toast', ['type' => 'error', 'message' => $error]);
         }
 
@@ -617,13 +628,14 @@ class IzinController extends Controller
     {
         // Memastikan data pengajuan lembur valid, termasuk karyawan, tanggal, shift, dan rentang jam lembur. Shift tidak lagi memiliki aturan rentang lembur sendiri, sehingga jam mulai dan selesai lembur selalu wajib diisi manual.
         $data = $request->validate([
-            'id_karyawan' => ['required', 'integer', 'exists:karyawan,id_karyawan'],
-            'tanggal_lembur' => ['required', 'date'],
+            'id_karyawan' => ['required', 'integer', $this->aturanKaryawanAktif($izin->id_karyawan)],
+            // Batas "tidak boleh lampau" hanya berlaku bila tanggal lembur DIUBAH; pengajuan lama tetap bisa diedit tanpa mengganti tanggalnya.
+            'tanggal_lembur' => array_merge(['required', 'date'], $request->input('tanggal_lembur') !== $izin->tanggal_mulai->toDateString() ? ['after_or_equal:today'] : []),
             'id_shift' => ['required', 'integer', 'exists:shift,id_shift'],
             'mulai_lembur' => ['required', 'date_format:H:i'],
             'selesai_lembur' => ['required', 'date_format:H:i'],
-            'alasan' => ['nullable', 'string'],
-        ]);
+            'alasan' => ['nullable', 'string', 'max:1000'],
+        ], $this->pesanValidasiLembur());
 
         $karyawan = Karyawan::findOrFail($data['id_karyawan']);
         $tanggalLembur = Carbon::parse($data['tanggal_lembur']);
@@ -788,6 +800,85 @@ class IzinController extends Controller
         return \App\Support\Akses::isPemilikIzin($role, $idKaryawan, $izin);
     }
 
+    // Aturan validasi: karyawan yang dipilih harus berstatus akun aktif (atau karyawan yang sudah terpasang pada pengajuan ini saat edit).
+    private function aturanKaryawanAktif(?int $idKaryawanSaatIni = null): \Illuminate\Validation\Rules\Exists
+    {
+        return \Illuminate\Validation\Rule::exists('karyawan', 'id_karyawan')->where(function ($q) use ($idKaryawanSaatIni) {
+            $q->whereIn('id_user', \Illuminate\Support\Facades\DB::table('user')->where('status', 'aktif')->select('id_user'));
+            if ($idKaryawanSaatIni !== null) {
+                $q->orWhere('id_karyawan', $idKaryawanSaatIni);
+            }
+        });
+    }
+
+    // Pesan validasi khusus pengajuan lembur.
+    private function pesanValidasiLembur(): array
+    {
+        return [
+            'id_karyawan.exists' => 'Karyawan yang dipilih tidak ditemukan atau akunnya tidak aktif.',
+            'tanggal_lembur.after_or_equal' => 'Tanggal lembur tidak boleh sebelum hari ini (lembur lampau tidak dapat lagi disetujui karyawan).',
+            'alasan.max' => 'Alasan maksimal 1000 karakter.',
+        ];
+    }
+
+    // Memeriksa kebijakan pengajuan Izin/Sakit/Cuti yang dapat diatur di config/presensi.php: batas mundur tanggal mulai, alasan wajib,
+    // dan jatah Cuti tahunan. Mengembalikan pesan kesalahan, atau null bila pengajuan memenuhi kebijakan. $izinLama diisi saat edit agar
+    // pengajuan itu sendiri tidak ikut terhitung dan tanggal mulai yang tidak diubah tidak dipersoalkan lagi.
+    private function validasiKebijakan(array $data, ?Izin $izinLama = null): ?string
+    {
+        $jenis = $data['jenis'];
+        $mulai = Carbon::parse($data['tanggal_mulai'])->startOfDay();
+
+        // Batas mundur tanggal mulai (hanya dicek untuk pengajuan baru atau bila tanggal mulai diubah).
+        $mundur = config('presensi.maks_mundur_hari.' . $jenis);
+        $tanggalDiubah = ! $izinLama || $izinLama->tanggal_mulai->toDateString() !== $mulai->toDateString();
+        if ($mundur !== null && $tanggalDiubah && $mulai->lt(Carbon::today()->subDays((int) $mundur))) {
+            return $mundur > 0
+                ? "Pengajuan {$jenis} hanya boleh untuk tanggal mulai paling lambat {$mundur} hari ke belakang dari hari ini."
+                : "Pengajuan {$jenis} tidak boleh untuk tanggal yang sudah lewat. Pilih tanggal hari ini atau setelahnya.";
+        }
+
+        // Alasan wajib untuk jenis tertentu.
+        if (in_array($jenis, (array) config('presensi.alasan_wajib', []), true) && ! filled($data['alasan'] ?? null)) {
+            return "Alasan wajib diisi untuk pengajuan {$jenis}.";
+        }
+
+        // Jatah Cuti tahunan: hanya untuk Cuti berdurasi Hari. Hari yang dihitung dibatasi pada tahun kalender tanggal mulai.
+        $jatah = (int) config('presensi.jatah_cuti_tahunan', 0);
+        if ($jenis === 'Cuti' && ($data['durasi'] ?? 'Hari') === 'Hari' && $jatah > 0) {
+            $tahun = $mulai->year;
+            $awalTahun = Carbon::create($tahun, 1, 1)->startOfDay();
+            $akhirTahun = Carbon::create($tahun, 12, 31)->startOfDay();
+            $hitung = function (Carbon $dari, Carbon $sampai) use ($awalTahun, $akhirTahun): int {
+                $dari = $dari->lt($awalTahun) ? $awalTahun : $dari;
+                $sampai = $sampai->gt($akhirTahun) ? $akhirTahun : $sampai;
+
+                return $sampai->lt($dari) ? 0 : $dari->diffInDays($sampai) + 1;
+            };
+
+            $baru = $hitung($mulai, Carbon::parse($data['tanggal_selesai'])->startOfDay());
+            $idKaryawan = $izinLama?->id_karyawan ?? $this->currentKaryawan()->id_karyawan;
+
+            $terpakai = Izin::where('id_karyawan', $idKaryawan)
+                ->where('jenis', 'Cuti')
+                ->where('durasi', 'Hari')
+                ->whereIn('status', ['Menunggu', 'Disetujui'])
+                ->when($izinLama, fn ($q) => $q->where('id_izin', '!=', $izinLama->id_izin))
+                ->whereDate('tanggal_mulai', '<=', $akhirTahun->toDateString())
+                ->whereDate('tanggal_selesai', '>=', $awalTahun->toDateString())
+                ->get(['tanggal_mulai', 'tanggal_selesai'])
+                ->sum(fn (Izin $i) => $hitung($i->tanggal_mulai->copy()->startOfDay(), $i->tanggal_selesai->copy()->startOfDay()));
+
+            if ($terpakai + $baru > $jatah) {
+                $sisa = max(0, $jatah - $terpakai);
+
+                return "Jatah Cuti tahun {$tahun} tidak mencukupi: terpakai/menunggu {$terpakai} dari {$jatah} hari, sisa {$sisa} hari, sedangkan pengajuan ini {$baru} hari.";
+            }
+        }
+
+        return null;
+    }
+
     // Memproses keputusan atas suatu pengajuan (disetujui/ditolak), termasuk menandai baris presensi terkait apabila pengajuan Izin/Sakit/Cuti disetujui.
     private function putuskan(Izin $izin, string $status): void
     {
@@ -805,7 +896,13 @@ class IzinController extends Controller
                 return [null, 0];
             }
 
-            $terkini->update(['status' => $status]);
+            // Mencatat jejak audit (siapa dan kapan memutuskan) bila kolom auditnya sudah ada di database.
+            $atributKeputusan = ['status' => $status];
+            if (\App\Support\Skema::punya('izin', ['diputuskan_oleh', 'diputuskan_pada'])) {
+                $atributKeputusan['diputuskan_oleh'] = session('auth_user.id_user');
+                $atributKeputusan['diputuskan_pada'] = Carbon::now();
+            }
+            $terkini->update($atributKeputusan);
 
             // Menandai baris presensi sesuai rentang tanggal pengajuan apabila pengajuan Izin/Sakit/Cuti
             // disetujui, masih di dalam transaksi yang sama. Pengajuan Lembur tidak mengubah status presensi

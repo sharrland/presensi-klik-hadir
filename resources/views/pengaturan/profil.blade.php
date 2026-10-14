@@ -79,6 +79,7 @@
                         <label class="block text-body-md font-semibold mb-1.5">Username <span class="text-error">*</span></label>
                         <input type="text" name="username" value="{{ old('username', $user->username) }}" required maxlength="50"
                             class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus @error('username') border-error @enderror">
+                            <p class="text-caption text-on-surface-variant mt-1">Huruf, angka, titik, garis bawah, dan tanda hubung (tanpa spasi atau @).</p>
                         @error('username')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
                     </div>
                     <div>

@@ -77,6 +77,16 @@ class JabatanController extends Controller
             'status' => ['required', 'in:aktif,nonaktif'],
         ]);
 
+        // Menolak penonaktifan jabatan yang masih dipakai karyawan aktif (karyawan tetap memakai jabatan nonaktif tanpa disadari admin).
+        if ($data['status'] === 'nonaktif' && $jabatan->status !== 'nonaktif') {
+            $dipakai = $jabatan->karyawan()->whereHas('user', fn ($q) => $q->where('status', 'aktif'))->count();
+            if ($dipakai > 0) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'status' => "Jabatan tidak dapat dinonaktifkan karena masih dipakai {$dipakai} karyawan aktif. Pindahkan karyawan tersebut ke jabatan lain terlebih dahulu.",
+                ]);
+            }
+        }
+
         // Memperbarui data Jabatan dengan data yang sudah divalidasi.
         $jabatan->update($data);
 

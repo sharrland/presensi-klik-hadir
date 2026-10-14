@@ -20,18 +20,27 @@ class Izin extends Model
         'id_karyawan', 'jenis', 'durasi', 'tanggal_mulai', 'tanggal_selesai', 'jam_mulai', 'jam_selesai',
         'alasan', 'bukti', 'bukti_nama_file', 'status',
         'id_shift',
+        // Jejak audit keputusan: siapa (id_user admin/karyawan) yang menyetujui/menolak dan kapan.
+        'diputuskan_oleh', 'diputuskan_pada',
     ];
 
     // Menentukan tipe data hasil casting untuk kolom tanggal mulai dan tanggal selesai.
     protected $casts = [
         'tanggal_mulai' => 'date',
         'tanggal_selesai' => 'date',
+        'diputuskan_pada' => 'datetime',
     ];
 
     // Mengambil data karyawan pengaju izin ini.
     public function karyawan(): BelongsTo
     {
         return $this->belongsTo(Karyawan::class, 'id_karyawan', 'id_karyawan');
+    }
+
+    // Mengambil akun user yang memutuskan (menyetujui/menolak) pengajuan ini; null bila belum diputuskan atau kolom audit belum ada.
+    public function pemutus(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'diputuskan_oleh', 'id_user');
     }
 
     // Mengambil data shift yang terkait dengan pengajuan izin ini, terutama dipakai untuk pengajuan Lembur.
@@ -119,18 +128,6 @@ class Izin extends Model
                 'gambar' => in_array(strtolower(pathinfo($p, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png'], true),
             ];
         }, $path, array_keys($path));
-    }
-
-    // Menentukan apakah pengajuan ini memiliki minimal satu bukti.
-    public function punyaBukti(): bool
-    {
-        return self::uraiDaftar($this->bukti) !== [];
-    }
-
-    // Menampilkan nama asli file bukti pertama (dipertahankan agar pemanggil lama tetap berfungsi).
-    public function namaBuktiFile(): ?string
-    {
-        return $this->daftarBukti()[0]['nama'] ?? null;
     }
 
     // Menentukan apakah pengajuan Lembur ini sudah melewati 24 jam sejak tanggal kejadiannya (tanggal

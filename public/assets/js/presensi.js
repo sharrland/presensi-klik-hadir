@@ -195,14 +195,16 @@ document.addEventListener('alpine:init', () => {
             }).addTo(this.map);
 
             // Menentukan URL ikon marker secara eksplisit (bukan mengandalkan deteksi otomatis Leaflet
-            // dari lokasi leaflet.css). Tanpa ini, di beberapa kondisi CDN gambar marker gagal
-            // ditemukan dan tampil sebagai ikon gambar rusak/patah di peta.
-            if (L.Icon && L.Icon.Default) {
+            // dari lokasi leaflet.css). Ikon disajikan LOKAL dari public/assets/vendor/leaflet/images (folder yang sejajar dengan
+            // public/assets/js tempat berkas ini berada), sehingga tidak bergantung CDN dan tetap benar walau aplikasi berada di sub-folder.
+            const skripIni = document.querySelector('script[src*="presensi.js"]');
+            const basisIkon = skripIni ? skripIni.src.replace(/\/js\/presensi\.js.*$/, '/vendor/leaflet/images/') : null;
+            if (L.Icon && L.Icon.Default && basisIkon) {
                 delete L.Icon.Default.prototype._getIconUrl;
                 L.Icon.Default.mergeOptions({
-                    iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-                    iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-                    shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+                    iconRetinaUrl: basisIkon + 'marker-icon-2x.png',
+                    iconUrl: basisIkon + 'marker-icon.png',
+                    shadowUrl: basisIkon + 'marker-shadow.png',
                 });
             }
 

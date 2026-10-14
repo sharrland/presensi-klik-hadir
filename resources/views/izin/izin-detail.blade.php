@@ -65,6 +65,9 @@
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Status</p>
                 <x-status-presensi :status="$item->status" />
+                @if($item->diputuskan_pada)
+                    <p class="text-caption text-on-surface-variant mt-1">Diputuskan oleh {{ $item->pemutus?->nama ?? '-' }} pada {{ $item->diputuskan_pada->format('d/m/Y H:i') }} WIB</p>
+                @endif
             </div>
         </div>
 
@@ -110,6 +113,9 @@
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Status</p>
                 <x-status-presensi :status="$item->status" />
+                @if($item->diputuskan_pada)
+                    <p class="text-caption text-on-surface-variant mt-1">Diputuskan oleh {{ $item->pemutus?->nama ?? '-' }} pada {{ $item->diputuskan_pada->format('d/m/Y H:i') }} WIB</p>
+                @endif
             </div>
         </div>
 
