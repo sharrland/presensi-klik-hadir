@@ -166,3 +166,9 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
         Route::post('/setting/izin-galeri', [PengaturanController::class, 'izinGaleri'])->name('setting.izinGaleri');
     });
 });
+
+use App\Http\Controllers\VerifikasiWajahLamaController;
+ 
+    Route::get('/setting/verifikasi-wajah-lama', [VerifikasiWajahLamaController::class, 'index'])->name('verifikasi-wajah-lama.index');
+    Route::get('/setting/verifikasi-wajah-lama/daftar', [VerifikasiWajahLamaController::class, 'daftar'])->name('verifikasi-wajah-lama.daftar');
+    Route::post('/setting/verifikasi-wajah-lama', [VerifikasiWajahLamaController::class, 'simpan'])->name('verifikasi-wajah-lama.simpan');
