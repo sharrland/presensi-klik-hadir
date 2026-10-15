@@ -62,9 +62,24 @@ class KaryawanTest extends PresensiTestCase
         ]))->assertSessionHasNoErrors();
     }
 
-    public function test_tanggal_masuk_tidak_boleh_di_masa_depan(): void
+    public function test_tanggal_masuk_boleh_masa_lalu_hari_ini_dan_masa_depan(): void
     {
-        $this->sebagaiAdmin()->post('/karyawan', $this->data(['tanggal_masuk' => now()->addYear()->toDateString()]))
+        $kasus = [
+            'lampau' => now()->subYear()->toDateString(),
+            'harini' => now()->toDateString(),
+            'depan' => now()->addYear()->toDateString(),
+        ];
+
+        foreach ($kasus as $nama => $tanggal) {
+            $this->sebagaiAdmin()->post('/karyawan', $this->data(['username' => "uji.$nama", 'email' => "uji.$nama@x.id", 'tanggal_masuk' => $tanggal]))
+                ->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('user', ['username' => "uji.$nama", 'role' => 'karyawan']);
+        }
+    }
+
+    public function test_tanggal_masuk_wajib_berupa_tanggal_valid(): void
+    {
+        $this->sebagaiAdmin()->post('/karyawan', $this->data(['tanggal_masuk' => 'bukan-tanggal']))
             ->assertSessionHasErrors('tanggal_masuk');
     }
 

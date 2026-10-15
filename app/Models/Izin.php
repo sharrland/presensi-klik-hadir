@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
+// Digunakan untuk mengelola data pengajuan Izin, Sakit, Cuti, dan Lembur karyawan, termasuk bukti, jejak keputusan, serta perhitungan rentang jamnya.
 class Izin extends Model
 {
     protected $table = 'izin';
@@ -15,44 +16,44 @@ class Izin extends Model
     const CREATED_AT = 'created_at';
     const UPDATED_AT = null;
 
-    // Menentukan kolom yang boleh diisi secara massal untuk data pengajuan Izin/Sakit/Cuti/Lembur.
+    // Menentukan kolom yang boleh diisi secara massal untuk data pengajuan Izin/Sakit/Cuti/Lembur, meliputi jenis, durasi, periode tanggal dan jam, alasan, bukti, status, shift, serta jejak keputusan.
     protected $fillable = [
         'id_karyawan', 'jenis', 'durasi', 'tanggal_mulai', 'tanggal_selesai', 'jam_mulai', 'jam_selesai',
         'alasan', 'bukti', 'bukti_nama_file', 'status',
         'id_shift',
-        // Jejak audit keputusan: siapa (id_user admin/karyawan) yang menyetujui/menolak dan kapan.
+        // Menyimpan jejak audit keputusan, yaitu pengguna (id_user) yang menyetujui atau menolak pengajuan beserta waktunya.
         'diputuskan_oleh', 'diputuskan_pada',
     ];
 
-    // Menentukan tipe data hasil casting untuk kolom tanggal mulai dan tanggal selesai.
+    // Menentukan tipe data hasil casting untuk kolom tanggal mulai, tanggal selesai, dan waktu keputusan.
     protected $casts = [
         'tanggal_mulai' => 'date',
         'tanggal_selesai' => 'date',
         'diputuskan_pada' => 'datetime',
     ];
 
-    // Mengambil data karyawan pengaju izin ini.
+    // Mengambil data karyawan yang mengajukan izin ini.
     public function karyawan(): BelongsTo
     {
         return $this->belongsTo(Karyawan::class, 'id_karyawan', 'id_karyawan');
     }
 
-    // Mengambil akun user yang memutuskan (menyetujui/menolak) pengajuan ini; null bila belum diputuskan atau kolom audit belum ada.
+    // Mengambil akun user yang memutuskan (menyetujui atau menolak) pengajuan ini; bernilai null apabila belum diputuskan atau kolom audit belum tersedia.
     public function pemutus(): BelongsTo
     {
         return $this->belongsTo(User::class, 'diputuskan_oleh', 'id_user');
     }
 
-    // Mengambil data shift yang terkait dengan pengajuan izin ini, terutama dipakai untuk pengajuan Lembur.
+    // Mengambil data shift yang terkait dengan pengajuan ini, terutama untuk pengajuan Lembur.
     public function shift(): BelongsTo
     {
         return $this->belongsTo(Shift::class, 'id_shift', 'id_shift');
     }
 
-    // Jumlah maksimal gambar bukti yang boleh dilampirkan pada satu pengajuan.
+    // Menentukan jumlah maksimal gambar bukti yang boleh dilampirkan pada satu pengajuan.
     public const MAKS_BUKTI = 3;
 
-    // Mengubah nilai ukuran php.ini (mis. "2M", "8M", "128K", "1G") menjadi jumlah byte; nilai kosong/-1 dianggap tanpa batas (0).
+    // Mengubah nilai ukuran php.ini (misalnya "2M", "8M", "128K", "1G") menjadi jumlah byte; nilai kosong atau -1 dianggap tanpa batas dan menghasilkan 0.
     private static function iniKeByte(string|false $nilai): int
     {
         $nilai = trim((string) $nilai);
@@ -70,9 +71,8 @@ class Izin extends Model
         };
     }
 
-    // Menghitung batas unggah bukti yang BENAR-BENAR berlaku di server ini: ukuran per gambar (paling kecil antara aturan
-    // aplikasi 5MB dan upload_max_filesize PHP) serta total ukuran seluruh unggahan (80% post_max_size PHP). Dipakai form
-    // agar gambar dikecilkan/ditolak di browser sebelum dikirim, bukan gagal di server dengan pesan yang membingungkan.
+    // Menghitung batas unggah bukti yang benar-benar berlaku di server, yaitu ukuran per gambar (nilai terkecil antara aturan aplikasi 5 MB dan upload_max_filesize PHP) dan total ukuran seluruh unggahan (80% dari post_max_size PHP).
+    // Digunakan oleh form agar gambar dikecilkan atau ditolak di browser sebelum dikirim, sehingga tidak gagal di server dengan pesan yang membingungkan.
     public static function batasUnggahBukti(): array
     {
         $perFile = 5 * 1024 * 1024;
@@ -87,8 +87,7 @@ class Izin extends Model
         return ['per_file' => $perFile, 'total' => max($total, $perFile)];
     }
 
-    // Mengubah isi kolom bukti/bukti_nama_file menjadi array. Format baru berupa JSON array; data lama berupa satu
-    // string polos (path/nama satu file) tetap dibaca sebagai array berisi satu elemen.
+    // Mengubah isi kolom bukti atau bukti_nama_file menjadi array. Format baru berupa JSON array, sedangkan data lama berupa satu string polos tetap dibaca sebagai array berisi satu elemen.
     private static function uraiDaftar(?string $nilai): array
     {
         if ($nilai === null || $nilai === '') {
@@ -104,7 +103,7 @@ class Izin extends Model
         return [$nilai];
     }
 
-    // Mengubah array path/nama file menjadi nilai kolom: null bila kosong (agar pengecekan "ada bukti" tetap akurat), selain itu JSON array.
+    // Mengubah array path atau nama file menjadi nilai kolom: null apabila kosong (agar pengecekan keberadaan bukti tetap akurat), selain itu berupa JSON array.
     public static function susunDaftar(array $daftar): ?string
     {
         $daftar = array_values($daftar);
@@ -112,8 +111,8 @@ class Izin extends Model
         return $daftar === [] ? null : json_encode($daftar, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
-    // Mengambil seluruh bukti pengajuan sebagai daftar berurutan, masing-masing berisi path penyimpanan, nama asli
-    // file, dan penanda apakah berupa gambar. Bukti lama berformat PDF (dari sebelum fitur ini) tetap terbaca.
+    // Mengambil seluruh bukti pengajuan sebagai daftar berurutan yang berisi path penyimpanan, nama asli file, dan penanda apakah berupa gambar.
+    // Bukti lama berformat PDF (dari sebelum fitur beberapa bukti) tetap dapat dibaca.
     public function daftarBukti(): array
     {
         $path = self::uraiDaftar($this->bukti);
@@ -130,10 +129,8 @@ class Izin extends Model
         }, $path, array_keys($path));
     }
 
-    // Menentukan apakah pengajuan Lembur ini sudah melewati 24 jam sejak tanggal kejadiannya (tanggal
-    // lembur), dihitung mulai tengah malam awal tanggal tsb hingga tengah malam awal hari berikutnya.
-    // Pengajuan yang sudah kedaluwarsa tidak boleh lagi DISETUJUI oleh karyawan tujuan pengajuan
-    // (lihat IzinController::setujui()), meskipun tetap boleh DITOLAK kapan saja.
+    // Menentukan apakah pengajuan Lembur ini sudah melewati batas 24 jam sejak tanggal lembur, dihitung dari awal tanggal tersebut hingga awal hari berikutnya.
+    // Pengajuan yang sudah kedaluwarsa tidak dapat lagi disetujui oleh karyawan tujuan (lihat IzinController::setujui()), tetapi tetap dapat ditolak kapan saja.
     public function lemburKedaluwarsaUntukDisetujui(): bool
     {
         if ($this->jenis !== 'Lembur') {
@@ -145,11 +142,8 @@ class Izin extends Model
         return Carbon::now()->greaterThan($batasWaktu);
     }
 
-    // Menghitung rentang jam lembur yang berlaku untuk pengajuan ini. Shift tidak lagi memiliki
-    // aturan rentang jam lembur sendiri, sehingga satu-satunya sumber rentang jam lembur adalah
-    // input manual admin (jam_mulai/jam_selesai) yang memang selalu wajib diisi saat pengajuan
-    // dibuat/diubah (lihat IzinController::storeLembur()/updateLembur()). Nilai null hanya mungkin
-    // terjadi untuk data lama peninggalan sebelum kewajiban input manual ini berlaku.
+    // Menghitung rentang jam lembur yang berlaku untuk pengajuan ini. Satu-satunya sumber rentang adalah input manual jam_mulai dan jam_selesai yang wajib diisi saat pengajuan dibuat atau diubah (lihat IzinController::storeLembur() dan updateLembur()).
+    // Nilai null terjadi pada pengajuan bukan Lembur, atau pada data lama dari sebelum kewajiban input manual berlaku.
     public function rentangLembur(): ?array
     {
         // Memastikan pengajuan ini berjenis Lembur sebelum menghitung rentang jamnya.
@@ -157,7 +151,7 @@ class Izin extends Model
             return null;
         }
 
-        // Menentukan rentang lembur dari input manual admin apabila jam_mulai dan jam_selesai keduanya terisi.
+        // Menentukan rentang lembur dari input manual apabila jam_mulai dan jam_selesai keduanya terisi.
         if ($this->jam_mulai && $this->jam_selesai) {
             return [
                 'mulai' => Carbon::parse($this->jam_mulai)->format('H:i'),
@@ -169,10 +163,10 @@ class Izin extends Model
         return null;
     }
 
-    // Menghitung rentang jam untuk pengajuan Izin/Sakit berdurasi "Jam" (bukan sehari penuh); null untuk durasi "Hari" atau jika jam belum diisi lengkap.
+    // Menghitung rentang jam untuk pengajuan Izin/Sakit berdurasi "Jam"; bernilai null untuk durasi "Hari" atau apabila jam belum terisi lengkap.
     public function rentangJam(): ?array
     {
-        // Memastikan durasi pengajuan bertipe "Jam" dan jam_mulai/jam_selesai sudah terisi lengkap.
+        // Memastikan durasi pengajuan bertipe "Jam" dan jam_mulai serta jam_selesai sudah terisi lengkap.
         if ($this->durasi !== 'Jam' || ! $this->jam_mulai || ! $this->jam_selesai) {
             return null;
         }

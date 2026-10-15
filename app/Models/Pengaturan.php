@@ -4,11 +4,12 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
+// Digunakan untuk menyimpan pengaturan presensi yang berlaku untuk seluruh sistem (satu baris dengan id 1), yaitu aturan foto selfie dan radius lokasi presensi.
 class Pengaturan extends Model
 {
     protected $table = 'pengaturan';
 
-    // Menentukan kolom yang boleh diisi secara massal untuk data Pengaturan, termasuk aturan foto selfie dan radius lokasi presensi.
+    // Menentukan kolom yang boleh diisi secara massal untuk data Pengaturan, meliputi aturan penggunaan foto selfie serta pengaturan lokasi acuan dan radius presensi.
     protected $fillable = [
         'gunakan_foto_selfie',
         'gunakan_radius_lokasi', 'latitude', 'longitude', 'radius_nilai', 'radius_satuan',
@@ -23,13 +24,13 @@ class Pengaturan extends Model
         'radius_nilai' => 'float',
     ];
 
-    // Mengambil baris pengaturan aktif (id tetap 1), dan membuatnya otomatis dengan nilai default apabila belum pernah ada.
+    // Mengambil baris pengaturan aktif (id tetap 1) dan membuatnya otomatis dengan nilai default apabila belum ada.
     public static function aktif(): self
     {
         $pengaturan = static::query()->firstOrCreate(['id' => 1]);
 
-        // Baris yang baru dibuat hanya memuat atribut yang dikirim (id); nilai bawaan kolom dari database baru terisi setelah
-        // dimuat ulang. Tanpa ini radius_nilai bernilai null sehingga radiusMeter() melempar TypeError dan halaman Presensi error 500.
+        // Memuat ulang data apabila baris baru saja dibuat, karena nilai bawaan kolom dari database baru terisi setelah dimuat ulang.
+        // Tanpa pemuatan ulang ini radius_nilai bernilai null sehingga radiusMeter() menimbulkan TypeError dan halaman Presensi mengalami error 500.
         if ($pengaturan->wasRecentlyCreated) {
             $pengaturan->refresh();
         }
@@ -37,7 +38,7 @@ class Pengaturan extends Model
         return $pengaturan;
     }
 
-    // Menghitung nilai radius lokasi presensi dalam satuan meter, dikonversi dari satuan Kilometer apabila diperlukan.
+    // Menghitung nilai radius lokasi presensi dalam satuan meter, dikonversi dari Kilometer apabila satuan yang dipilih adalah Kilometer.
     public function radiusMeter(): float
     {
         $nilai = (float) ($this->radius_nilai ?? 0);
@@ -45,10 +46,10 @@ class Pengaturan extends Model
         return $this->radius_satuan === 'Kilometer' ? $nilai * 1000 : $nilai;
     }
 
-    // Menghitung jarak lurus (meter) antara lokasi yang dikonfigurasi admin dan koordinat yang diberikan, menggunakan formula Haversine.
+    // Menghitung jarak lurus (dalam meter) antara lokasi acuan yang dikonfigurasi admin dan koordinat yang diberikan, menggunakan formula Haversine.
     public function jarakDariLokasi(float $lat, float $lon): ?float
     {
-        // Memastikan lokasi acuan sudah dikonfigurasi sebelum jarak dapat dihitung.
+        // Memastikan lokasi acuan sudah dikonfigurasi sebelum jarak dihitung; bernilai null apabila belum dikonfigurasi.
         if ($this->latitude === null || $this->longitude === null) {
             return null;
         }

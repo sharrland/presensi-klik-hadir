@@ -5,13 +5,14 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
+// Digunakan untuk mengelola data Presensi harian karyawan, mencakup jam masuk dan pulang, status kehadiran, foto, lokasi, dan hasil verifikasi wajah.
 class Presensi extends Model
 {
     protected $table = 'presensi';
     protected $primaryKey = 'id_presensi';
     public $timestamps = true;
 
-    // Menentukan kolom yang boleh diisi secara massal untuk data Presensi, termasuk jam masuk/pulang, status, foto, dan koordinat lokasi.
+    // Menentukan kolom yang boleh diisi secara massal untuk data Presensi, meliputi jam masuk dan pulang, status, keterlambatan, foto, hasil verifikasi wajah, koordinat lokasi, salinan jadwal shift, serta jejak koreksi admin.
     protected $fillable = [
         'id_karyawan', 'id_shift', 'tanggal', 'jam_masuk', 'jam_pulang',
         'menit_terlambat', 'status', 'keterangan',
@@ -19,11 +20,11 @@ class Presensi extends Model
         'foto_pulang', 'sumber_foto_pulang', 'phash_foto_pulang', 'foto_pulang_mirip_sebelumnya', 'latitude_pulang', 'longitude_pulang',
         'jadwal_masuk', 'jadwal_pulang',
         'status_wajah_masuk', 'jarak_wajah_masuk', 'status_wajah_pulang', 'jarak_wajah_pulang',
-        // Jejak audit koreksi oleh admin: siapa (id_user) yang mengoreksi dan kapan.
+        // Menyimpan jejak audit koreksi oleh admin, yaitu pengguna (id_user) yang mengoreksi beserta waktunya.
         'dikoreksi_oleh', 'dikoreksi_pada',
     ];
 
-    // Menentukan tipe data hasil casting untuk kolom tanggal, kolom waktu presensi, dan flag foto mirip.
+    // Menentukan tipe data hasil casting untuk kolom tanggal, waktu presensi dan jadwal, waktu koreksi, serta penanda foto yang mirip dengan foto sebelumnya.
     protected $casts = [
         'tanggal' => 'date',
         'jam_masuk' => 'datetime',
@@ -35,7 +36,7 @@ class Presensi extends Model
         'foto_pulang_mirip_sebelumnya' => 'boolean',
     ];
 
-    // Mengambil akun admin yang terakhir mengoreksi baris presensi ini; null bila belum pernah dikoreksi atau kolom audit belum ada.
+    // Mengambil akun admin yang terakhir mengoreksi baris presensi ini; bernilai null apabila belum pernah dikoreksi atau kolom audit belum tersedia.
     public function pengoreksi(): BelongsTo
     {
         return $this->belongsTo(User::class, 'dikoreksi_oleh', 'id_user');

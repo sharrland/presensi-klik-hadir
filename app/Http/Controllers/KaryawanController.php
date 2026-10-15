@@ -104,7 +104,8 @@ class KaryawanController extends Controller
             'id_shift' => ['required', Rule::exists('shift', 'id_shift')->where('status', 'aktif')],
             'no_hp' => ['nullable', 'string', 'regex:' . AturanAkun::POLA_NO_HP],
             'alamat' => ['nullable', 'string', 'max:500'],
-            'tanggal_masuk' => ['required', 'date', 'before_or_equal:today'],
+            // Menerima tanggal masuk di masa lalu, hari ini, maupun masa depan, sehingga karyawan baru dapat dijadwalkan lebih dulu.
+            'tanggal_masuk' => ['required', 'date'],
             // Status akun wajib dipilih admin saat menambah karyawan (Aktif/Nonaktif), sama seperti pada form edit.
             'status' => ['required', 'in:aktif,nonaktif'],
             // Foto karyawan = data referensi Face Recognition (hanya JPG/PNG, maks 5MB; hanya admin yang dapat mengubahnya).
@@ -114,7 +115,6 @@ class KaryawanController extends Controller
         ], AturanAkun::pesan() + [
             'id_jabatan.exists' => 'Jabatan yang dipilih tidak aktif atau tidak ditemukan.',
             'id_shift.exists' => 'Shift yang dipilih tidak aktif atau tidak ditemukan.',
-            'tanggal_masuk.before_or_equal' => 'Tanggal masuk tidak boleh lebih dari hari ini.',
             'foto.mimes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
             'foto.mimetypes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
             'foto.max' => 'Ukuran foto karyawan maksimal 5MB.',
@@ -212,7 +212,8 @@ class KaryawanController extends Controller
             'id_shift' => ['required', Rule::exists('shift', 'id_shift')->where(fn ($q) => $q->where('status', 'aktif')->orWhere('id_shift', $idShiftLama))],
             'no_hp' => ['nullable', 'string', 'regex:' . AturanAkun::POLA_NO_HP],
             'alamat' => ['nullable', 'string', 'max:500'],
-            'tanggal_masuk' => ['required', 'date', 'before_or_equal:today'],
+            // Menerima tanggal masuk di masa lalu, hari ini, maupun masa depan, sehingga karyawan baru dapat dijadwalkan lebih dulu.
+            'tanggal_masuk' => ['required', 'date'],
             'status' => ['required', 'in:aktif,nonaktif'],
             // Foto karyawan = data referensi Face Recognition (hanya JPG/PNG, maks 5MB; hanya admin yang dapat mengubahnya).
             // face_descriptor = sidik wajah foto tsb hasil ekstraksi di browser admin (JSON 128 angka).
@@ -222,7 +223,6 @@ class KaryawanController extends Controller
         ], AturanAkun::pesan() + [
             'id_jabatan.exists' => 'Jabatan yang dipilih tidak aktif atau tidak ditemukan.',
             'id_shift.exists' => 'Shift yang dipilih tidak aktif atau tidak ditemukan.',
-            'tanggal_masuk.before_or_equal' => 'Tanggal masuk tidak boleh lebih dari hari ini.',
             'foto.mimes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
             'foto.mimetypes' => 'Foto karyawan hanya boleh berformat JPG atau PNG.',
             'foto.max' => 'Ukuran foto karyawan maksimal 5MB.',

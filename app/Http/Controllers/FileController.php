@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Izin;
 use App\Models\Karyawan;
 use App\Models\Presensi;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -65,19 +67,27 @@ class FileController extends Controller
     }
 
     // Menampilkan foto presensi masuk/pulang langsung di dalam halaman (inline), dengan $tipe dibatasi ke 'masuk' atau 'pulang'.
-    public function fotoPresensi(Presensi $presensi, string $tipe): BinaryFileResponse
+    public function fotoPresensi(Presensi $presensi, string $tipe): BinaryFileResponse|Response
     {
         // Membatasi akses foto presensi hanya untuk admin atau karyawan pemilik baris presensi tsb.
         $this->authorizePresensi($presensi);
 
         $path = $tipe === 'masuk' ? $presensi->foto_masuk : $presensi->foto_pulang;
 
+        // Memastikan baris presensi ini memang memiliki path foto sebelum menyentuh storage.
+        abort_unless($path, 404);
+
         // Fallback disk 'public' hanya untuk foto LAMA yang sempat tersimpan di sana sebelum perbaikan
         // disk privat ini diterapkan — lihat catatan migrasi data di akhir file ini.
-        $disk = $path && Storage::disk('presensi_private')->exists($path) ? 'presensi_private' : 'public';
+        $disk = Storage::disk('presensi_private')->exists($path) ? 'presensi_private' : 'public';
 
-        // Memastikan path foto tersimpan dan benar-benar tersedia di storage sebelum disajikan.
-        abort_unless($path && Storage::disk($disk)->exists($path), 404);
+        // Menangani kondisi ketika path foto masih tercatat di database tetapi file-nya sudah tidak ada di storage:
+        // menampilkan gambar pengganti "Foto tidak tersedia" (bukan ikon gambar rusak) dan mencatat peringatan ke log.
+        if (! Storage::disk($disk)->exists($path)) {
+            Log::warning('File foto presensi tidak ditemukan di storage.', ['id_presensi' => $presensi->id_presensi, 'tipe' => $tipe, 'path' => $path]);
+
+            return $this->gambarFotoTidakTersedia();
+        }
 
         // Anotasi tipe agar path() dikenali IDE (P1013); implementasi aslinya FilesystemAdapter.
         /** @var \Illuminate\Filesystem\FilesystemAdapter $diskFoto */
@@ -117,6 +127,21 @@ class FileController extends Controller
         $disk = Storage::disk('presensi_private');
 
         return response()->file($disk->path($path), ['Cache-Control' => 'private, max-age=300']);
+    }
+
+    // Menyusun gambar pengganti (SVG statis) bertuliskan "Foto tidak tersedia", ditampilkan ketika file foto presensi tidak ditemukan di storage agar halaman tidak menampilkan ikon gambar rusak. Tidak di-cache agar foto yang kemudian dipulihkan langsung tampil.
+    private function gambarFotoTidakTersedia(): Response
+    {
+        $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">'
+            . '<rect width="320" height="320" fill="#eceff1"/>'
+            . '<g fill="none" stroke="#90a4ae" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">'
+            . '<path d="M98 132h26l12-20h48l12 20h26a14 14 0 0 1 14 14v70a14 14 0 0 1-14 14H98a14 14 0 0 1-14-14v-70a14 14 0 0 1 14-14z"/>'
+            . '<circle cx="160" cy="180" r="28"/>'
+            . '<path d="M72 92l176 176"/></g>'
+            . '<text x="160" y="284" text-anchor="middle" font-family="Arial, sans-serif" font-size="22" fill="#607d8b">Foto tidak tersedia</text>'
+            . '</svg>';
+
+        return response($svg, 200, ['Content-Type' => 'image/svg+xml', 'Cache-Control' => 'no-store']);
     }
 
     private function authorizeIzin(Izin $izin): void

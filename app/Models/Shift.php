@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+// Digunakan untuk mengelola data master Shift kerja beserta aturan jam kerja yang dipakai dalam perhitungan presensi.
 class Shift extends Model
 {
     protected $table = 'shift';
@@ -14,10 +15,8 @@ class Shift extends Model
     const CREATED_AT = 'created_at';
     const UPDATED_AT = null;
 
-    // Menentukan kolom yang boleh diisi secara massal untuk data Shift, termasuk aturan jam kerja, buffer, dan toleransi keterlambatan.
-    // Shift tidak lagi memiliki toggle "Batas Waktu Presensi" (buffer_awal, buffer_akhir, dan
-    // toleransi kini SELALU berlaku untuk semua shift) maupun aturan rentang jam Lembur sendiri
-    // (setiap pengajuan Lembur wajib mengisi jam mulai/selesai lembur secara manual).
+    // Menentukan kolom yang boleh diisi secara massal untuk data Shift, meliputi nama shift, jam masuk dan pulang, buffer awal dan akhir, toleransi keterlambatan, serta status.
+    // Buffer dan toleransi selalu berlaku untuk semua shift (tidak ada toggle batas waktu presensi), dan rentang jam lembur tidak disimpan pada shift karena setiap pengajuan Lembur mengisi jam mulai dan selesai secara manual.
     protected $fillable = [
         'nama_shift', 'jam_masuk', 'jam_pulang',
         'buffer_awal', 'buffer_akhir', 'toleransi',

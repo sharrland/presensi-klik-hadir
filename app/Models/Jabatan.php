@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+// Digunakan untuk mengelola data master Jabatan yang dimiliki karyawan.
 class Jabatan extends Model
 {
     protected $table = 'jabatan';
@@ -14,7 +15,7 @@ class Jabatan extends Model
     const CREATED_AT = 'created_at';
     const UPDATED_AT = null;
 
-    // Menentukan kolom yang boleh diisi secara massal untuk data Jabatan.
+    // Menentukan kolom yang boleh diisi secara massal untuk data Jabatan, yaitu nama jabatan dan status.
     protected $fillable = ['nama_jabatan', 'status'];
 
     // Mengambil seluruh data karyawan yang memiliki jabatan ini.

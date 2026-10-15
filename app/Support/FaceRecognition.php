@@ -2,26 +2,26 @@
 
 namespace App\Support;
 
-// Menentukan status verifikasi wajah foto presensi dengan membandingkan "sidik wajah" (vektor 128 angka) foto presensi
-// terhadap sidik wajah foto referensi karyawan. Ekstraksi sidik wajah dilakukan di browser (public/assets/js/face-verifier.js);
-// server hanya memvalidasi bentuk datanya, menghitung jarak, dan memutuskan status. Hasilnya bersifat INFORMASI untuk
-// ditinjau admin, tidak memblokir presensi.
+// Digunakan untuk menentukan status verifikasi wajah foto presensi dengan membandingkan sidik wajah (vektor 128 angka) foto presensi terhadap sidik wajah foto referensi karyawan.
+// Ekstraksi sidik wajah dilakukan di browser (public/assets/js/face-verifier.js); server hanya memvalidasi bentuk data, menghitung jarak, dan menentukan status.
+// Hasilnya bersifat informasi untuk ditinjau admin dan tidak memblokir presensi.
 class FaceRecognition
 {
+    // Menentukan kode status verifikasi wajah: terverifikasi, tidak terverifikasi, dan tidak dapat diverifikasi.
     public const TERVERIFIKASI = 'terverifikasi';
     public const TIDAK_TERVERIFIKASI = 'tidak_terverifikasi';
     public const TIDAK_DAPAT_DIVERIFIKASI = 'tidak_dapat_diverifikasi';
 
-    // Banyaknya angka pada satu sidik wajah (keluaran model pengenalan wajah yang dipakai).
+    // Menentukan banyaknya angka pada satu sidik wajah (keluaran model pengenalan wajah yang dipakai).
     public const PANJANG_DESCRIPTOR = 128;
 
-    // Mengambil ambang jarak dari config/face.php.
+    // Mengambil ambang jarak verifikasi wajah dari config/face.php (nilai bawaan 0,60).
     public static function ambang(): float
     {
         return (float) config('face.ambang', 0.60);
     }
 
-    // Menerjemahkan kode status menjadi label yang tampil di antarmuka; null bila tidak ada status.
+    // Menerjemahkan kode status verifikasi menjadi label yang tampil di antarmuka; bernilai null apabila tidak ada status.
     public static function label(?string $status): ?string
     {
         return match ($status) {
@@ -32,7 +32,7 @@ class FaceRecognition
         };
     }
 
-    // Menyediakan warna latar & teks (hex) untuk tampilan cetak/PDF yang memakai gaya inline.
+    // Menyediakan warna latar dan teks (hex) berdasarkan status untuk tampilan cetak atau PDF yang memakai gaya inline.
     public static function warnaCetak(?string $status): array
     {
         return match ($status) {
@@ -42,7 +42,7 @@ class FaceRecognition
         };
     }
 
-    // Memvalidasi dan mengurai sidik wajah (JSON array 128 angka berhingga) menjadi array float; null bila tidak valid.
+    // Memvalidasi dan mengurai sidik wajah (JSON array berisi 128 angka berhingga) menjadi array float; bernilai null apabila tidak valid.
     public static function uraiDescriptor(mixed $nilai): ?array
     {
         if (is_array($nilai)) {
@@ -69,7 +69,7 @@ class FaceRecognition
             $hasil[] = $angka;
         }
 
-        // Menolak vektor yang tidak bermakna (semua nilai sama, mis. nol semua) karena bukan hasil ekstraksi wajah sungguhan.
+        // Menolak vektor yang tidak bermakna (semua nilai sama, misalnya nol semua) karena bukan hasil ekstraksi wajah sungguhan.
         if (max($hasil) - min($hasil) < 1e-6) {
             return null;
         }
@@ -77,7 +77,7 @@ class FaceRecognition
         return $hasil;
     }
 
-    // Menyusun nilai sidik wajah yang valid menjadi teks JSON siap simpan; null bila tidak valid.
+    // Menyusun sidik wajah yang valid menjadi teks JSON siap simpan (dibulatkan 6 desimal); bernilai null apabila tidak valid.
     public static function susunDescriptor(mixed $nilai): ?string
     {
         $data = self::uraiDescriptor($nilai);
@@ -96,18 +96,19 @@ class FaceRecognition
         return sqrt($jumlah);
     }
 
-    // Menentukan status verifikasi wajah suatu foto presensi. Mengembalikan [status, jarak]:
-    // - tanpa foto presensi                                          -> [null, null] (tidak ada yang diverifikasi)
-    // - karyawan belum punya foto referensi yang terbaca             -> [Tidak Dapat Diverifikasi, null]
-    // - wajah tidak terdeteksi / data wajah tidak valid / gagal      -> [Tidak Dapat Diverifikasi, null]
-    // - jarak <= ambang                                              -> [Terverifikasi, jarak]
-    // - jarak > ambang                                               -> [Tidak Terverifikasi, jarak]
-    // Ambang jarak di bawah mana descriptor dianggap identik/disalin (0 = pemeriksaan dimatikan).
+    // Mengambil ambang jarak di bawah mana sidik wajah dianggap identik atau hasil salinan, dari config/face.php (nilai bawaan 0,02; nilai 0 berarti pemeriksaan dimatikan).
     public static function ambangIdentik(): float
     {
         return (float) config('face.ambang_identik', 0.02);
     }
 
+    // Menentukan status verifikasi wajah suatu foto presensi dan mengembalikan [status, jarak] dengan ketentuan berikut:
+    // - tanpa foto presensi: [null, null] (tidak ada yang diverifikasi).
+    // - karyawan belum punya foto referensi yang terbaca: [Tidak Dapat Diverifikasi, null].
+    // - wajah tidak terdeteksi, data wajah tidak valid, atau gagal diproses: [Tidak Dapat Diverifikasi, null].
+    // - jarak mendekati 0 (di bawah ambangIdentik()): [Tidak Terverifikasi, jarak].
+    // - jarak kurang dari atau sama dengan ambang: [Terverifikasi, jarak].
+    // - jarak lebih dari ambang: [Tidak Terverifikasi, jarak].
     public static function tentukan(?string $referensi, mixed $probe, bool $adaFoto): array
     {
         if (! $adaFoto) {
@@ -123,9 +124,8 @@ class FaceRecognition
 
         $jarak = round(self::jarak($ref, $prb), 4);
 
-        // Descriptor yang praktis IDENTIK dengan referensi tidak wajar: dua foto berbeda dari orang yang sama selalu menghasilkan jarak
-        // beda tipis (umumnya > 0,1). Jarak mendekati 0 menandakan descriptor foto referensi disalin lalu dikirim ulang (bukan hasil
-        // ekstraksi foto presensi) sehingga ditandai Tidak Terverifikasi untuk ditinjau admin. Ambang diatur di config/face.php.
+        // Menandai sidik wajah yang praktis identik dengan referensi sebagai Tidak Terverifikasi agar ditinjau admin.
+        // Dua foto berbeda dari orang yang sama selalu menghasilkan jarak yang berbeda tipis (umumnya lebih dari 0,1), sedangkan jarak mendekati 0 menandakan sidik wajah referensi disalin lalu dikirim ulang, bukan hasil ekstraksi foto presensi. Ambang diatur di config/face.php.
         if ($jarak < self::ambangIdentik()) {
             return [self::TIDAK_TERVERIFIKASI, $jarak];
         }

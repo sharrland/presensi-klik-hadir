@@ -245,6 +245,9 @@ document.addEventListener('alpine:init', () => {
     const AKURASI_MAKS_M = 150;
     const WAKTU_CARI_MS = 15000;
     const UMUR_MAKS_MS = 45000;
+    // Menentukan batas waktu maksimal menunggu balasan server saat presensi dikirim (BATAS_KIRIM_MS), agar tampilan tidak menggantung tanpa akhir pada koneksi yang sangat lambat, serta jeda singkat menampilkan konfirmasi berhasil sebelum halaman dimuat ulang (JEDA_MUAT_ULANG_MS).
+    const BATAS_KIRIM_MS = 60000;
+    const JEDA_MUAT_ULANG_MS = 1200;
 
     // Menghitung jarak lurus (meter) antara dua koordinat dengan formula Haversine. HANYA dipakai untuk menampilkan informasi jarak ke karyawan; keputusan diterima/ditolak tetap sepenuhnya di server (Pengaturan::jarakDariLokasi()), karena nilai dari browser bisa dimanipulasi.
     const hitungJarakMeter = (lat1, lon1, lat2, lon2) => {
@@ -313,6 +316,13 @@ document.addEventListener('alpine:init', () => {
         memprosesFoto: false,
         // Menentukan status pengiriman form, dipakai untuk menonaktifkan tombol submit dan menampilkan status "Memproses..." agar karyawan tidak menekan tombol berulang kali saat unggah foto berjalan lambat.
         mengirim: false,
+        // Menampung teks tahap proses pengiriman yang sedang berjalan (memeriksa lokasi, memeriksa wajah, mengirim), ditampilkan di formulir agar karyawan tahu sistem sedang bekerja dan bukan macet.
+        tahap: '',
+        // Menandai presensi sudah diterima server, beserta pesan konfirmasinya yang ditampilkan sebelum halaman dimuat ulang.
+        selesai: false,
+        pesanSelesai: '',
+        // Menandai hasil pengiriman belum pasti (mis. koneksi terputus atau server terlalu lama membalas), sehingga tombol Muat Ulang ditampilkan agar karyawan dapat memeriksa status presensi yang sebenarnya.
+        perluMuatUlang: false,
         _watchId: null,
         _timer: null,
         _terbaik: null,
@@ -447,6 +457,8 @@ document.addEventListener('alpine:init', () => {
 
         // Dipanggil tombol "Perbarui Lokasi": mengosongkan pesan penolakan sebelumnya dan mencari lokasi ulang tanpa memuat ulang halaman (foto yang sudah diambil tetap ada).
         perbaruiLokasi() {
+            // Mencegah pencarian lokasi ulang saat presensi sedang dikirim, karena akan mengosongkan koordinat yang akan dikirim.
+            if (this.mengirim) return;
             this.kesalahan = '';
             this.mulaiLokasi();
         },
@@ -491,7 +503,7 @@ document.addEventListener('alpine:init', () => {
 
         // ---------- Pengiriman ----------
 
-        // Mengirim presensi lewat fetch(): bila ditolak server, pesan alasannya ditampilkan di formulir dan foto tetap ada; bila berhasil, halaman dimuat ulang untuk menampilkan status terbaru (toast sukses di-flash server).
+        // Mengirim presensi lewat fetch() secara terlihat oleh karyawan: setiap tahap (memeriksa lokasi, memeriksa wajah, mengirim) ditampilkan di formulir, pengiriman dibatasi waktu agar tidak menggantung tanpa akhir, dan hasilnya selalu dijelaskan, yaitu berhasil (konfirmasi lalu halaman dimuat ulang), ditolak (pesan alasan dan foto tetap ada), atau belum pasti (pesan beserta tombol Muat Ulang). Respons yang tidak dikenali tidak lagi memuat ulang halaman secara diam-diam.
         async kirim() {
             if (this.mengirim) return;
 
@@ -503,12 +515,17 @@ document.addEventListener('alpine:init', () => {
             }
 
             this.kesalahan = '';
+            this.perluMuatUlang = false;
+            this.selesai = false;
             this.mengirim = true;
-            let berhasil = false;
+            this.tahap = this.radiusAktif ? 'Memeriksa lokasi Anda...' : 'Menyiapkan presensi...';
+            // Menandai halaman akan dimuat ulang (setelah berhasil atau karena status perlu disegarkan), sehingga tombol tetap nonaktif sampai itu terjadi.
+            let akanMuatUlang = false;
+            let batasWaktu = null;
 
             try {
                 if (!(await this.pastikanLokasiSegar())) {
-                    this.kesalahan = this.lokasiPesan || 'Lokasi belum bisa diperbarui. Pastikan GPS aktif, lalu tekan "Perbarui Lokasi" dan coba lagi.';
+                    this.kesalahan = this.lokasiPesan || 'Lokasi belum bisa diperbarui. Pastikan GPS aktif, lalu tekan \"Perbarui Lokasi\" dan coba lagi.';
                     return;
                 }
 
@@ -520,58 +537,84 @@ document.addEventListener('alpine:init', () => {
                 }
                 data.set('sumber_foto', this.sumberFoto);
                 // Menyertakan sidik wajah foto presensi (bila berhasil dihitung). Bila wajah tidak terdeteksi atau pemeriksaan gagal, field
-                // dikirim kosong dan server mencatat status "Tidak Dapat Diverifikasi"; presensi tetap berjalan.
+                // dikirim kosong dan server mencatat status \"Tidak Dapat Diverifikasi\"; presensi tetap berjalan.
                 if (this.fotoAktif && this.faceJanji) {
+                    this.tahap = 'Memeriksa wajah pada foto...';
                     const wajah = await Promise.race([this.faceJanji, new Promise((r) => setTimeout(() => r({ status: 'gagal' }), 45000))]);
                     data.set('face_descriptor', wajah && wajah.descriptor ? JSON.stringify(wajah.descriptor) : '');
                 }
 
+                this.tahap = 'Mengirim presensi...';
+                const pengendali = new AbortController();
+                batasWaktu = setTimeout(() => pengendali.abort(), BATAS_KIRIM_MS);
                 const res = await fetch(form.action, {
                     method: 'POST',
                     body: data,
                     credentials: 'same-origin',
+                    signal: pengendali.signal,
                     headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
                 });
                 const hasil = await res.json().catch(() => null);
 
                 if (res.ok && hasil && hasil.ok) {
-                    berhasil = true;
-                    window.location.reload();
+                    // Menampilkan konfirmasi berhasil lebih dulu, lalu memuat ulang halaman untuk menampilkan status presensi terbaru.
+                    akanMuatUlang = true;
+                    this.pesanSelesai = hasil.message || 'Presensi berhasil dicatat.';
+                    this.selesai = true;
+                    setTimeout(() => window.location.reload(), JEDA_MUAT_ULANG_MS);
                     return;
                 }
 
-                // Respons bukan JSON (mis. sesi habis lalu diarahkan ke halaman login): muat ulang agar pengguna melihat kondisi sebenarnya.
-                if (!hasil && res.status !== 419 && res.status !== 429) {
-                    berhasil = true;
-                    window.location.reload();
-                    return;
-                }
-
-                this.tampilkanPenolakan(res.status, hasil);
+                akanMuatUlang = this.tampilkanPenolakan(res, hasil);
             } catch (e) {
-                this.kesalahan = 'Gagal terhubung ke server. Periksa koneksi internet Anda, lalu coba lagi.';
+                // Menangani kondisi ketika balasan server tidak diterima (waktu habis atau koneksi terputus): presensi bisa saja sudah tersimpan, sehingga karyawan diarahkan memeriksa status sebelum mencoba lagi.
+                this.perluMuatUlang = true;
+                this.kesalahan = e && e.name === 'AbortError'
+                    ? 'Server terlalu lama merespons. Presensi Anda mungkin sudah tercatat; muat ulang halaman untuk memastikan statusnya sebelum mencoba lagi.'
+                    : 'Gagal terhubung ke server. Periksa koneksi internet Anda lalu coba lagi. Bila Anda sudah sempat menekan tombol, muat ulang halaman untuk memastikan presensi belum tercatat.';
                 if (window.showToast) window.showToast('error', this.kesalahan);
             } finally {
-                // Pada keberhasilan, tombol dibiarkan nonaktif sampai halaman selesai dimuat ulang.
-                if (!berhasil) this.mengirim = false;
+                if (batasWaktu !== null) clearTimeout(batasWaktu);
+                this.tahap = '';
+                if (!akanMuatUlang) this.mengirim = false;
             }
         },
 
-        // Menerjemahkan respons penolakan menjadi pesan di formulir, lalu menyiapkan langkah lanjutan sesuai 'kode' alasan penolakan: lokasi dicari ulang otomatis, dan foto galeri yang tidak diizinkan dikosongkan agar karyawan mengambil ulang lewat kamera.
-        tampilkanPenolakan(status, hasil) {
+        // Menerjemahkan respons penolakan atau respons tak terduga menjadi pesan di formulir, lalu menyiapkan langkah lanjutan sesuai 'kode' alasan penolakan: lokasi dicari ulang otomatis, foto galeri yang tidak diizinkan dikosongkan, dan status 'sudah_tercatat' (presensi sebenarnya sudah masuk) memuat ulang halaman otomatis agar karyawan melihat status yang benar. Mengembalikan true apabila halaman dijadwalkan dimuat ulang otomatis.
+        tampilkanPenolakan(res, hasil) {
+            const status = res.status;
+            const kode = hasil && hasil.kode;
             let pesan;
             if (status === 419) pesan = 'Sesi Anda berakhir. Muat ulang halaman lalu coba lagi.';
             else if (status === 429) pesan = 'Terlalu banyak percobaan. Tunggu sekitar satu menit, lalu coba lagi.';
             else if (hasil && hasil.errors) pesan = Object.values(hasil.errors)[0][0];
             else if (hasil && hasil.message) pesan = hasil.message;
+            else if (res.redirected || status === 401) pesan = 'Sesi Anda berakhir. Muat ulang halaman lalu masuk kembali.';
+            else if (status === 413) pesan = 'Ukuran foto terlalu besar untuk diterima server. Ambil ulang foto lalu coba lagi.';
+            else if (status >= 500) pesan = 'Terjadi gangguan pada server. Presensi Anda mungkin sudah tercatat; muat ulang halaman untuk memastikan statusnya.';
             else pesan = 'Presensi gagal diproses. Silakan coba lagi.';
 
             this.kesalahan = pesan;
+            // Menampilkan tombol Muat Ulang apabila hasil belum pasti atau sesi berakhir, agar karyawan dapat memeriksa status presensi yang sebenarnya.
+            this.perluMuatUlang = !hasil || status === 419 || kode === 'sudah_tercatat';
             if (window.showToast) window.showToast('error', pesan);
 
-            const kode = hasil && hasil.kode;
+            // Menangani kondisi ketika presensi sebenarnya sudah tersimpan (mis. terkirim dua kali): halaman dimuat ulang otomatis agar tampilan menunjukkan status terbaru.
+            if (kode === 'sudah_tercatat') {
+                this.kesalahan = pesan + ' Halaman akan dimuat ulang otomatis.';
+                setTimeout(() => window.location.reload(), 2500);
+                return true;
+            }
+
             if (['akurasi', 'lokasi_batas', 'lokasi_luar'].includes(kode) && this.radiusAktif) this.mulaiLokasi();
             if (kode === 'galeri') this.ulangiFoto();
+
+            return false;
+        },
+
+        // Memuat ulang halaman untuk menampilkan status presensi yang sebenarnya, dipakai tombol Muat Ulang pada pesan kesalahan.
+        muatUlang() {
+            window.location.reload();
         },
 
         // ---------- Foto ----------

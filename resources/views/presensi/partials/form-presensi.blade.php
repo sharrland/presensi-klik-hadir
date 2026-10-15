@@ -69,7 +69,7 @@
             {{-- Menampilkan pratinjau foto setelah foto berhasil diambil, beserta tombol untuk mengulanginya. --}}
             <div x-show="fotoPreview" x-cloak class="relative">
                 <img :src="fotoPreview" alt="Pratinjau foto selfie presensi" class="w-full aspect-[3/4] sm:aspect-video object-cover rounded-xl">
-                <button type="button" @click="ulangiFoto()" class="absolute bottom-3 right-3 bg-surface-container-lowest/95 text-secondary text-caption font-semibold px-3.5 py-2 rounded-full shadow-sm hover:bg-surface-container-lowest flex items-center gap-1.5">
+                <button type="button" x-show="!mengirim" @click="ulangiFoto()" class="absolute bottom-3 right-3 bg-surface-container-lowest/95 text-secondary text-caption font-semibold px-3.5 py-2 rounded-full shadow-sm hover:bg-surface-container-lowest flex items-center gap-1.5">
                     <span class="material-symbols-outlined text-[16px]">refresh</span> Ambil Ulang
                 </button>
             </div>
@@ -97,14 +97,31 @@
                 <p class="text-error flex items-start gap-1.5"><span class="material-symbols-outlined text-[16px]">location_off</span>
                     <span x-text="lokasiPesan"></span></p>
             </template>
-            <button type="button" x-show="lokasiStatus !== 'mencari'" x-cloak @click="perbaruiLokasi()" class="underline font-semibold text-secondary flex items-center gap-1">
+            <button type="button" x-show="lokasiStatus !== 'mencari' && !mengirim" x-cloak @click="perbaruiLokasi()" class="underline font-semibold text-secondary flex items-center gap-1">
                 <span class="material-symbols-outlined text-[16px]">my_location</span> Perbarui Lokasi
             </button>
         </div>
     @endif
 
-    {{-- Menampilkan pesan penolakan dari server (atau kegagalan kirim) secara tetap di formulir, lengkap dengan alasan dan langkah yang bisa dilakukan. --}}
-    <div x-show="kesalahan" x-cloak role="alert" class="mb-4 p-3 rounded-lg border border-error/40 bg-error/5 text-error text-caption" x-text="kesalahan"></div>
+    {{-- Menampilkan pesan penolakan dari server (atau kegagalan kirim) secara tetap di formulir, lengkap dengan alasan dan langkah yang bisa dilakukan, beserta tombol Muat Ulang apabila hasil pengiriman belum pasti agar karyawan dapat memeriksa status presensi yang sebenarnya. --}}
+    <div x-show="kesalahan" x-cloak role="alert" class="mb-4 p-3 rounded-lg border border-error/40 bg-error/5 text-error text-caption">
+        <p x-text="kesalahan"></p>
+        <button type="button" x-show="perluMuatUlang" x-cloak @click="muatUlang()" class="mt-2 underline font-semibold flex items-center gap-1">
+            <span class="material-symbols-outlined text-[16px]">refresh</span> Muat Ulang Halaman
+        </button>
+    </div>
+
+    {{-- Menampilkan tahap proses pengiriman yang sedang berjalan (memeriksa lokasi, memeriksa wajah, mengirim) agar karyawan tahu sistem sedang bekerja dan tidak menekan tombol berulang kali. --}}
+    <div x-show="mengirim && !selesai && tahap" x-cloak role="status" aria-live="polite" class="mb-4 p-3 rounded-lg bg-primary/5 text-primary text-caption flex items-center gap-2">
+        <span class="material-symbols-outlined text-[18px] animate-spin">progress_activity</span>
+        <span x-text="tahap"></span>
+    </div>
+
+    {{-- Menampilkan konfirmasi ketika presensi sudah diterima server, sebelum halaman dimuat ulang untuk menampilkan status terbaru. --}}
+    <div x-show="selesai" x-cloak role="status" aria-live="polite" class="mb-4 p-3 rounded-lg bg-success/10 text-success text-caption flex items-start gap-2">
+        <span class="material-symbols-outlined text-[18px]">check_circle</span>
+        <span><span class="font-semibold" x-text="pesanSelesai"></span> Memuat status terbaru...</span>
+    </div>
 
     {{-- Menampilkan tombol aksi untuk mengirim presensi, dinonaktifkan sampai syarat (foto/lokasi) terpenuhi. --}}
     <button type="submit" :disabled="!bisaSubmit || mengirim"
@@ -112,7 +129,8 @@
         <template x-if="!mengirim">
             <span class="material-symbols-outlined">{{ $ikon }}</span>
         </template>
-        <span class="material-symbols-outlined animate-spin" x-show="mengirim" x-cloak>progress_activity</span>
-        <span x-text="mengirim ? 'Memproses...' : (memprosesFoto ? 'Memproses foto...' : '{{ $label }}')"></span>
+        <span class="material-symbols-outlined animate-spin" x-show="mengirim && !selesai" x-cloak>progress_activity</span>
+        <span class="material-symbols-outlined" x-show="selesai" x-cloak>check_circle</span>
+        <span x-text="selesai ? 'Presensi Tercatat' : (mengirim ? 'Memproses...' : (memprosesFoto ? 'Memproses foto...' : '{{ $label }}'))"></span>
     </button>
 </form>

@@ -4,17 +4,15 @@ namespace App\Support;
 
 use Illuminate\Validation\Rule;
 
-// Aturan validasi akun yang dipakai bersama oleh Tambah/Edit Karyawan dan Profil, agar tidak berbeda-beda antar form.
+// Digunakan untuk menyediakan aturan validasi akun yang dipakai bersama oleh form Tambah/Edit Karyawan dan Profil, agar aturannya tidak berbeda antar form.
 class AturanAkun
 {
-    // Username hanya huruf, angka, titik, garis bawah, dan tanda hubung. Tanda "@" sengaja dilarang agar username TIDAK
-    // PERNAH bisa sama dengan email akun lain (login menerima username ATAU email, sehingga nilai yang sama pada dua kolom
-    // berbeda membuat akun saling menimpa/terkunci).
+    // Menentukan pola username yang hanya membolehkan huruf, angka, titik, garis bawah, dan tanda hubung.
+    // Tanda "@" sengaja dilarang agar username tidak pernah sama dengan email akun lain, karena login menerima username atau email sehingga nilai yang sama pada dua kolom berbeda dapat membuat akun saling menimpa atau terkunci.
     public const POLA_USERNAME = '/^[A-Za-z0-9._-]+$/';
 
-    // Aturan username: wajib, maksimal 50 karakter, sesuai pola, dan unik (mengecualikan akun $idUser saat edit).
-    // $terapkanPola = false dipakai saat edit bila username TIDAK diubah, supaya akun lama yang username-nya tidak sesuai
-    // pola (mis. mengandung spasi) tetap bisa menyimpan perubahan data lain.
+    // Menyusun aturan validasi username: wajib, maksimal 50 karakter, sesuai pola, dan unik (mengecualikan akun $idUser saat edit).
+    // $terapkanPola = false dipakai saat edit apabila username tidak diubah, supaya akun lama yang username-nya tidak sesuai pola (misalnya mengandung spasi) tetap dapat menyimpan perubahan data lain.
     public static function username(?int $idUser = null, bool $terapkanPola = true): array
     {
         $aturan = ['required', 'string', 'max:50'];
@@ -28,8 +26,7 @@ class AturanAkun
         return $aturan;
     }
 
-    // Menyeragamkan penulisan nomor HP: membuang spasi, tanda hubung, titik, dan kurung (mis. "0812-3456 789" menjadi "08123456789",
-    // "+62 812 3456 789" menjadi "+628123456789"). Nilai kosong dikembalikan sebagai null.
+    // Menyeragamkan penulisan nomor HP dengan membuang spasi, tanda hubung, titik, dan kurung (misalnya "0812-3456 789" menjadi "08123456789" dan "+62 812 3456 789" menjadi "+628123456789"); nilai kosong atau bukan string dikembalikan sebagai null.
     public static function normalisasiNoHp(mixed $nilai): ?string
     {
         if (! is_string($nilai)) {
@@ -41,10 +38,10 @@ class AturanAkun
         return $bersih === '' ? null : $bersih;
     }
 
-    // Pola nomor HP setelah dinormalisasi: angka 9-15 digit, boleh diawali "+".
+    // Menentukan pola nomor HP setelah dinormalisasi, yaitu angka 9 sampai 15 digit dan boleh diawali tanda "+".
     public const POLA_NO_HP = '/^\+?[0-9]{9,15}$/';
 
-    // Aturan email: wajib, format email, maksimal 100 karakter, dan unik (mengecualikan akun $idUser saat edit).
+    // Menyusun aturan validasi email: wajib, berformat email, maksimal 100 karakter, dan unik (mengecualikan akun $idUser saat edit).
     public static function email(?int $idUser = null): array
     {
         return [
@@ -55,7 +52,7 @@ class AturanAkun
         ];
     }
 
-    // Pesan kesalahan berbahasa Indonesia untuk aturan di atas.
+    // Menyediakan pesan kesalahan berbahasa Indonesia untuk aturan username dan nomor HP di atas.
     public static function pesan(): array
     {
         return [

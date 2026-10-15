@@ -155,6 +155,69 @@ class PresensiTest extends PresensiTestCase
         $this->assertCount(1, Storage::disk('presensi_private')->allFiles('presensi'));
     }
 
+    // Regresi: waktu sistem nyata memiliki mikrodetik, sedangkan kolom jam disimpan per detik. Presensi yang sah tidak boleh
+    // dianggap "kalah balapan" (foto terhapus + balasan error padahal data sudah tersimpan), yang membuat foto di riwayat rusak.
+    public function test_presensi_masuk_dengan_mikrodetik_tetap_berhasil_dan_foto_tidak_terhapus(): void
+    {
+        Storage::fake('presensi_private');
+        DB::table('pengaturan')->update(['gunakan_foto_selfie' => 1]);
+        $this->pada(self::HARI . ' 07:55:00.600');
+
+        $this->masuk($this->user1, ['foto' => UploadedFile::fake()->image('a.jpg', 200, 200), 'sumber_foto' => 'kamera'])
+            ->assertOk()
+            ->assertJson(['ok' => true]);
+
+        $baris = $this->baris($this->karyawan1);
+        $this->assertNotNull($baris->foto_masuk);
+        $this->assertTrue(Storage::disk('presensi_private')->exists($baris->foto_masuk));
+    }
+
+    public function test_presensi_pulang_dengan_mikrodetik_tetap_berhasil_dan_foto_tidak_terhapus(): void
+    {
+        Storage::fake('presensi_private');
+        DB::table('pengaturan')->update(['gunakan_foto_selfie' => 1]);
+
+        $this->pada(self::HARI . ' 07:50:00.400');
+        $this->masuk($this->user1, ['foto' => UploadedFile::fake()->image('m.jpg', 200, 200), 'sumber_foto' => 'kamera'])->assertOk();
+
+        $this->pada(self::HARI . ' 16:05:00.700');
+        $this->pulang($this->user1, ['foto' => UploadedFile::fake()->image('p.jpg', 200, 200), 'sumber_foto' => 'kamera'])
+            ->assertOk()
+            ->assertJson(['ok' => true]);
+
+        $baris = $this->baris($this->karyawan1);
+        $this->assertNotNull($baris->foto_pulang);
+        $this->assertTrue(Storage::disk('presensi_private')->exists($baris->foto_pulang));
+        $this->assertCount(2, Storage::disk('presensi_private')->allFiles('presensi'));
+    }
+
+    // Presensi kedua dijawab dengan kode 'sudah_tercatat' agar presensi.js memuat ulang halaman dan menampilkan status yang benar.
+    public function test_presensi_ganda_dijawab_dengan_kode_sudah_tercatat(): void
+    {
+        $this->pada(self::HARI . ' 07:45');
+        $this->masuk($this->user1)->assertOk();
+
+        $this->masuk($this->user1)
+            ->assertStatus(422)
+            ->assertJson(['ok' => false, 'kode' => 'sudah_tercatat']);
+    }
+
+    // Foto yang path-nya masih tercatat tetapi file-nya sudah hilang ditampilkan sebagai gambar pengganti, bukan error/ikon rusak.
+    public function test_foto_yang_file_nya_hilang_menampilkan_gambar_pengganti(): void
+    {
+        Storage::fake('presensi_private');
+        DB::table('pengaturan')->update(['gunakan_foto_selfie' => 1]);
+        $this->pada(self::HARI . ' 07:55');
+        $this->masuk($this->user1, ['foto' => UploadedFile::fake()->image('a.jpg', 200, 200), 'sumber_foto' => 'kamera'])->assertOk();
+
+        $baris = $this->baris($this->karyawan1);
+        Storage::disk('presensi_private')->delete($baris->foto_masuk);
+
+        $respons = $this->sebagaiAdmin()->get("/riwayat-presensi/{$baris->id_presensi}/foto/masuk");
+        $respons->assertOk();
+        $this->assertStringContainsString('image/svg+xml', (string) $respons->headers->get('Content-Type'));
+    }
+
     public function test_foto_wajib_dan_hanya_gambar_saat_selfie_aktif(): void
     {
         DB::table('pengaturan')->update(['gunakan_foto_selfie' => 1]);

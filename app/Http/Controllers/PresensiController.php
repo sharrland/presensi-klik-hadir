@@ -88,7 +88,7 @@ class PresensiController extends Controller
 
         // Menangani kondisi ketika karyawan sudah melakukan presensi masuk hari ini.
         if ($this->presensiService->sudahMasuk($presensi)) {
-            return $this->balas($request, false, 'Anda sudah melakukan presensi masuk hari ini.');
+            return $this->balas($request, false, 'Anda sudah melakukan presensi masuk hari ini.', 'sudah_tercatat');
         }
 
         // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti).
@@ -140,14 +140,13 @@ class PresensiController extends Controller
         // pesan "permintaan bersamaan", sedangkan error database lain DICATAT ke log (agar penyebab nyata, mis. kolom hilang atau
         // koneksi putus, bisa dilacak) dan dijawab pesan gangguan server. Pada kedua kasus foto yang sudah terlanjur disimpan dihapus
         // agar tidak menjadi file yatim.
-        $mulai = Carbon::now();
         try {
             [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), $fotoPath !== null);
             $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah);
         } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
             $this->hapusFotoPresensi($fotoPath);
 
-            return $this->balas($request, false, 'Presensi masuk gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
+            return $this->balas($request, false, 'Presensi masuk gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.', 'sudah_tercatat');
         } catch (\Illuminate\Database\QueryException $e) {
             $this->hapusFotoPresensi($fotoPath);
             Log::error('Presensi masuk gagal disimpan: ' . $e->getMessage(), ['id_karyawan' => $karyawan->id_karyawan]);
@@ -157,10 +156,12 @@ class PresensiController extends Controller
 
         // Menangani permintaan yang kalah balapan: service mengembalikan baris yang SUDAH berisi presensi masuk dari request lain,
         // sehingga foto baru tidak dipakai (dihapus) dan karyawan diberi tahu bahwa presensinya sudah tercatat sebelumnya.
-        if ($presensi->jam_masuk !== null && $presensi->jam_masuk->lt($mulai)) {
+        // Penentuan menang atau kalah memakai path foto yang tersimpan (lihat penyimpananIniYangTercatat()), BUKAN perbandingan jam,
+        // karena jam yang dibaca dari model terpotong ke detik sehingga presensi yang sah keliru dianggap kalah dan fotonya ikut terhapus.
+        if (! $this->penyimpananIniYangTercatat($fotoPath, $presensi->foto_masuk)) {
             $this->hapusFotoPresensi($fotoPath);
 
-            return $this->balas($request, false, 'Presensi masuk Anda sudah tercatat sebelumnya. Silakan muat ulang halaman untuk melihat status terbaru.');
+            return $this->balas($request, false, 'Presensi masuk Anda sudah tercatat sebelumnya. Silakan muat ulang halaman untuk melihat status terbaru.', 'sudah_tercatat');
         }
 
         // Menampilkan pesan sukses, disertai informasi menit keterlambatan apabila statusnya Terlambat.
@@ -177,7 +178,7 @@ class PresensiController extends Controller
 
         // Menangani kondisi ketika karyawan sudah melakukan presensi pulang hari ini.
         if ($this->presensiService->sudahPulang($presensi)) {
-            return $this->balas($request, false, 'Anda sudah melakukan presensi pulang hari ini.');
+            return $this->balas($request, false, 'Anda sudah melakukan presensi pulang hari ini.', 'sudah_tercatat');
         }
 
         // Menangani kondisi ketika status presensi hari ini sudah final (Izin/Sakit/Cuti).
@@ -213,14 +214,13 @@ class PresensiController extends Controller
             : ['hash' => null, 'mirip' => false];
 
         // Menyimpan data presensi pulang, dengan penanganan kegagalan yang sama seperti presensi masuk (lihat penjelasan pada masuk()).
-        $mulai = Carbon::now();
         try {
             [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), $fotoPath !== null);
             $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah);
         } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
             $this->hapusFotoPresensi($fotoPath);
 
-            return $this->balas($request, false, 'Presensi pulang gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.');
+            return $this->balas($request, false, 'Presensi pulang gagal disimpan karena ada permintaan lain yang terkirim bersamaan. Silakan muat ulang halaman untuk melihat status terbaru.', 'sudah_tercatat');
         } catch (\Illuminate\Database\QueryException $e) {
             $this->hapusFotoPresensi($fotoPath);
             Log::error('Presensi pulang gagal disimpan: ' . $e->getMessage(), ['id_karyawan' => $karyawan->id_karyawan]);
@@ -228,11 +228,12 @@ class PresensiController extends Controller
             return $this->balas($request, false, 'Presensi pulang gagal disimpan karena terjadi gangguan pada server. Silakan coba lagi; bila berulang, hubungi admin.');
         }
 
-        // Permintaan yang kalah balapan: baris sudah berisi presensi pulang dari request lain, foto baru tidak dipakai.
-        if ($presensiTerbaru->jam_pulang !== null && $presensiTerbaru->jam_pulang->lt($mulai)) {
+        // Menangani permintaan yang kalah balapan: baris sudah berisi presensi pulang dari request lain, foto baru tidak dipakai.
+        // Penentuan menang atau kalah memakai path foto yang tersimpan, bukan perbandingan jam (lihat penjelasan pada masuk()).
+        if (! $this->penyimpananIniYangTercatat($fotoPath, $presensiTerbaru->foto_pulang)) {
             $this->hapusFotoPresensi($fotoPath);
 
-            return $this->balas($request, false, 'Presensi pulang Anda sudah tercatat sebelumnya. Silakan muat ulang halaman untuk melihat status terbaru.');
+            return $this->balas($request, false, 'Presensi pulang Anda sudah tercatat sebelumnya. Silakan muat ulang halaman untuk melihat status terbaru.', 'sudah_tercatat');
         }
 
         // Menampilkan pesan sukses, disertai peringatan khusus apabila karyawan presensi pulang tanpa pernah presensi masuk sebelumnya.
@@ -367,6 +368,15 @@ class PresensiController extends Controller
         }
 
         return ['lat' => $lat, 'lon' => $lon, 'error' => null, 'kode' => null];
+    }
+
+    // Menentukan apakah penyimpanan presensi milik request INI yang tercatat pada baris hasil service, atau justru data milik request lain yang terkirim bersamaan (request ini kalah balapan).
+    // Pembandingan memakai path foto yang tersimpan pada baris tersebut: apabila sama dengan foto yang baru disimpan request ini, berarti data request ini yang tercatat.
+    // Pembandingan jam sengaja tidak dipakai karena kolom jam hanya presisi detik, sedangkan waktu mulai request memiliki mikrodetik, sehingga presensi yang sah akan tampak lebih awal dan keliru dianggap kalah.
+    // Apabila tidak ada foto yang diunggah, tidak ada file yang perlu dibersihkan sehingga request dianggap tercatat.
+    private function penyimpananIniYangTercatat(?string $fotoPath, ?string $fotoTersimpan): bool
+    {
+        return $fotoPath === null || $fotoPath === $fotoTersimpan;
     }
 
     // Menghapus file foto presensi dari disk privat bila ada (dipakai saat presensi gagal/tidak jadi dipakai); kegagalan hapus diabaikan.
