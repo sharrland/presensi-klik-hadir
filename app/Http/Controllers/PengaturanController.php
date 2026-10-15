@@ -10,19 +10,13 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
-// Digunakan untuk mengelola halaman Pengaturan Presensi, meliputi pengaturan foto selfie dan radius lokasi
-// presensi, serta pemberian/pencabutan izin akses "Pilih dari Galeri" saat presensi per-karyawan (atau
-// sekaligus untuk semua karyawan aktif) - lihat Karyawan::bolehGaleri() untuk bagaimana izin ini dipakai
-// saat presensi.
+// Digunakan untuk mengelola pengaturan presensi, meliputi penggunaan foto selfie, radius lokasi presensi, dan izin akses galeri bagi karyawan.
 class PengaturanController extends Controller
 {
-    // Menampilkan halaman edit Pengaturan beserta data pengaturan aktif saat ini, daftar karyawan
-    // berstatus aktif (dipakai untuk dropdown pemberian izin akses Galeri), dan daftar izin galeri yang
-    // MASIH BERLAKU saat ini - supaya panel "Izin Akses Galeri" tetap menampilkan kondisi sebenarnya dari
-    // database setiap kali halaman dibuka ulang (sebelumnya panel selalu mulai kosong sehingga izin yang
-    // sebenarnya sudah tersimpan terlihat seperti "hilang" setelah refresh).
+    // Menampilkan halaman pengaturan presensi beserta daftar karyawan aktif dan daftar izin galeri yang sedang berlaku.
     public function edit(): View
     {
+        // Mengambil pengaturan presensi yang aktif, daftar karyawan berstatus aktif yang diurutkan berdasarkan nama, dan daftar izin galeri aktif.
         return view('pengaturan.edit', [
             'pengaturan' => Pengaturan::aktif(),
             'karyawanList' => Karyawan::query()
@@ -34,10 +28,10 @@ class PengaturanController extends Controller
         ]);
     }
 
-    // Menangani proses pembaruan data Pengaturan, termasuk validasi kewajiban titik lokasi ketika fitur radius lokasi diaktifkan.
+    // Menyimpan perubahan pengaturan presensi (selfie, radius lokasi, titik koordinat, dan radius) setelah divalidasi.
     public function update(Request $request): RedirectResponse
     {
-        // Memastikan seluruh data pengaturan valid, termasuk latitude/longitude wajib diisi apabila radius lokasi diaktifkan, dan radius boleh bernilai 0 untuk presensi tepat di titik lokasi.
+        // Memastikan titik koordinat wajib diisi ketika radius lokasi diaktifkan serta nilai koordinat dan radius valid.
         $data = $request->validate([
             'gunakan_foto_selfie' => ['required', 'in:0,1'],
             'gunakan_radius_lokasi' => ['required', 'in:0,1'],
@@ -50,29 +44,22 @@ class PengaturanController extends Controller
             'longitude.required_if' => 'Tentukan titik lokasi presensi di peta terlebih dahulu sebelum mengaktifkan radius lokasi.',
         ]);
 
-        // Memperbarui data Pengaturan aktif dengan data yang sudah divalidasi.
+        // Memperbarui data pengaturan presensi yang sedang aktif berdasarkan hasil validasi.
         Pengaturan::aktif()->update($data);
 
-        // Menampilkan pesan sukses setelah pengaturan berhasil disimpan.
+        // Menampilkan pesan sukses setelah pengaturan presensi berhasil disimpan.
         Toast::success('Setting presensi berhasil disimpan.');
 
         return back();
     }
 
-    // Menangani proses admin memberikan atau mencabut izin akses "Pilih dari Galeri" saat presensi,
-    // untuk satu karyawan tertentu (mis. karena kamera HP-nya sedang rusak) ataupun sekaligus untuk
-    // SEMUA karyawan aktif ('id_karyawan' bernilai "semua") - lihat Karyawan::bolehGaleri() untuk bagaimana
-    // izin ini dipakai saat presensi. Dipanggil lewat fetch() dari kartu "Izin Akses Galeri" pada
-    // halaman Setting Presensi, sehingga respons dikembalikan sebagai JSON beserta daftar izin terbaru
-    // ('izin') agar tampilan panel langsung sinkron dengan database tanpa perlu refresh.
+    // Mengatur izin akses galeri untuk satu karyawan atau seluruh karyawan aktif, baik pemberian maupun pencabutan izin.
     public function izinGaleri(Request $request): JsonResponse|RedirectResponse
     {
+        // Memastikan karyawan dipilih, status izin valid, dan durasi izin (1 sampai 30 hari) diisi ketika izin diaktifkan.
         $data = $request->validate([
             'id_karyawan' => ['required'],
             'aktifkan' => ['required', 'in:0,1'],
-            // Wajib diisi HANYA saat mengaktifkan izin (lihat aturan 'required_if' di bawah) - dibatasi
-            // maksimal 30 hari sekali pemberian untuk mendorong admin meninjau ulang secara berkala,
-            // alih-alih memberi izin jangka sangat panjang yang berisiko "lupa dicabut".
             'durasi_hari' => ['required_if:aktifkan,1', 'nullable', 'integer', 'min:1', 'max:30'],
         ], [
             'id_karyawan.required' => 'Pilih karyawan terlebih dahulu.',
@@ -82,28 +69,27 @@ class PengaturanController extends Controller
             'durasi_hari.max' => 'Durasi izin maksimal 30 hari.',
         ]);
 
-        // Menentukan target pembaruan: satu karyawan tertentu, atau seluruh karyawan AKTIF sekaligus ketika
-        // 'id_karyawan' bernilai "semua". Akun berstatus nonaktif sengaja tidak ikut diberi izin (tidak
-        // bisa login, dan izin yang tidak terlihat di daftar akan sulit dicabut).
+        // Menentukan apakah izin berlaku untuk seluruh karyawan aktif atau hanya satu karyawan terpilih.
         $semuaKaryawan = $data['id_karyawan'] === 'semua';
 
+        // Menangani kondisi ketika karyawan terpilih tidak ditemukan dengan menampilkan halaman 404.
         if (! $semuaKaryawan && ! Karyawan::where('id_karyawan', $data['id_karyawan'])->exists()) {
             abort(404);
         }
 
-        // Nama karyawan (atau "Semua karyawan") disisipkan ke pesan agar admin tahu persis
-        // siapa yang baru diberi/dicabut izinnya, alih-alih pesan generik "karyawan ini".
+        // Menentukan nama yang ditampilkan pada pesan hasil proses.
         $namaUntukPesan = $semuaKaryawan
             ? 'semua karyawan aktif'
             : Karyawan::with('user')->find($data['id_karyawan'])->user->nama;
 
+        // Menentukan data karyawan yang akan diperbarui: seluruh karyawan aktif atau hanya karyawan terpilih.
         $query = $semuaKaryawan
             ? Karyawan::query()->whereHas('user', fn ($q) => $q->where('status', 'aktif'))
             : Karyawan::where('id_karyawan', $data['id_karyawan']);
 
+        // Memperbarui data izin galeri berdasarkan pilihan aktifkan atau cabut.
         if ($data['aktifkan'] === '1') {
-            // "Berlaku N hari" dihitung TERMASUK hari ini (N = 1 berarti hanya hari ini). Sebelumnya
-            // addDays(N) membuat izin berlaku N+1 hari kalender karena tanggal berlakunya inklusif.
+            // Mengaktifkan izin dengan menyimpan masa berlaku, pemberi izin, dan waktu pemberian izin.
             $query->update([
                 'izin_galeri_aktif' => true,
                 'izin_galeri_berlaku_sampai' => now()->addDays((int) $data['durasi_hari'] - 1)->toDateString(),
@@ -113,25 +99,24 @@ class PengaturanController extends Controller
 
             $pesan = ucfirst($namaUntukPesan).' diizinkan memilih foto dari galeri untuk presensi.';
         } else {
+            // Mencabut izin galeri tanpa mengubah data masa berlaku sebelumnya.
             $query->update(['izin_galeri_aktif' => false]);
 
             $pesan = "Izin akses galeri {$namaUntukPesan} telah dicabut.";
         }
 
+        // Mengembalikan respons JSON beserta daftar izin terbaru apabila permintaan berasal dari proses AJAX.
         if ($request->wantsJson()) {
             return response()->json(['message' => $pesan, 'izin' => $this->daftarIzinAktif()]);
         }
 
+        // Menampilkan pesan sukses setelah proses izin galeri selesai.
         Toast::success($pesan);
 
         return back();
     }
 
-    // Mengambil daftar karyawan yang izin galerinya MASIH BERLAKU hari ini (aktif dan belum lewat tanggal
-    // berlakunya), lengkap dengan jejak audit siapa pemberi izin dan kapan - format sudah disiapkan agar
-    // langsung bisa dipakai oleh panel Alpine di halaman Setting maupun respons JSON izinGaleri().
-    // Kondisinya sengaja sama dengan Karyawan::bolehGaleri() supaya yang tampil di panel = yang berlaku
-    // saat presensi.
+    // Mengambil daftar izin galeri yang masih berlaku beserta nama karyawan dan pemberi izin, diurutkan berdasarkan nama karyawan.
     private function daftarIzinAktif(): array
     {
         return Karyawan::query()

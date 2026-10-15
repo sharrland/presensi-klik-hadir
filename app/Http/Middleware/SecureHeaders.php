@@ -6,43 +6,27 @@ use Closure;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
 
-// Menyisipkan header keamanan dasar pada setiap response HTML, sebagai lapisan pertahanan tambahan
-// terhadap MIME-sniffing (mis. file yang lolos validasi tipe dieksekusi browser sebagai HTML/skrip)
-// dan clickjacking pada form Setujui/Tolak Izin serta Koreksi Presensi. Pelengkap Temuan #7 (validasi
-// tipe file foto) pada laporan audit keamanan Klik Hadir - bukan pengganti validasi tipe file itu sendiri.
+// Digunakan untuk menyisipkan header keamanan dasar pada response sebagai lapisan pertahanan tambahan terhadap MIME-sniffing (misalnya file yang lolos validasi tipe dieksekusi browser sebagai HTML/skrip)
+// dan clickjacking pada form Setujui/Tolak Izin serta Koreksi Presensi.
+// Melengkapi validasi tipe file foto (Temuan #7 pada laporan audit keamanan Klik Hadir), bukan sebagai pengganti validasi tersebut.
 class SecureHeaders
 {
+    // Menjalankan request terlebih dahulu, lalu menambahkan header keamanan pada response yang dihasilkan.
     public function handle(Request $request, Closure $next): Response
     {
+        // Mengambil response dari tahap berikutnya agar header dapat ditambahkan setelah response dibuat.
         $response = $next($request);
 
+        // Menetapkan header dasar: mencegah MIME-sniffing (nosniff), membatasi penyematan halaman dalam frame hanya dari origin yang sama (SAMEORIGIN), dan mengatur pengiriman referrer (strict-origin-when-cross-origin).
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-Frame-Options', 'SAMEORIGIN');
         $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');
 
-        // CSP: seluruh script (Tailwind hasil build, SweetAlert2, Chart.js, Leaflet beserta ikon markernya, Alpine, face-api) kini
-        // disajikan LOKAL dari public/assets, sehingga tidak ada lagi domain CDN pihak ketiga di script-src/style-src/img-src.
-        // 'unsafe-inline' dan 'unsafe-eval' masih dibutuhkan oleh Alpine.js (build standar mengevaluasi ekspresi x-data/x-on) dan
-        // script inline pada view; menghapusnya butuh build Alpine CSP dan memindahkan seluruh script inline (perubahan besar).
-        // Yang masih berasal dari luar:
-        // - Google Fonts: https://fonts.googleapis.com, https://fonts.gstatic.com
-        // - Tile peta OpenStreetMap (dipakai Leaflet): https://*.tile.openstreetmap.org
-        // - Embed peta Google Maps (iframe di halaman Detail Presensi, resources/views/presensi/riwayat-detail.blade.php): https://www.google.com
-        // Daftar ini dikonfirmasi dari isi resources/views/layouts/app.blade.php, pengaturan/edit.blade.php,
-        // dan presensi/riwayat-detail.blade.php saat perbaikan ini dibuat - JIKA ada CDN/domain baru
-        // ditambahkan ke Blade di kemudian hari, WAJIB ditambahkan juga ke sini, atau fitur terkait akan
-        // diam-diam gagal dimuat browser tanpa pesan error yang jelas ke pengguna. Sarankan uji dulu di
-        // environment lokal/staging sebelum ke produksi.
-        // 'unsafe-eval' pada script-src WAJIB ada selama aplikasi memakai Alpine.js (baik dari CDN
-        // maupun disajikan lokal via public/assets/js/alpinejs.min.js - lihat resources/views/layouts/
-        // app.blade.php & guest.blade.php): Alpine memakai new Function() di baliknya untuk mengevaluasi
-        // SETIAP ekspresi x-data/x-show/x-if/@click/:class dsb di seluruh halaman, dan browser
-        // memperlakukan itu setara eval(). Tanpa 'unsafe-eval', Alpine tetap berhasil DIMUAT (tidak ada
-        // error network/404) tapi GAGAL TOTAL saat mengeksekusi - browser melempar "Uncaught EvalError:
-        // ... violates ... 'unsafe-eval' is not an allowed source of script" di Console untuk setiap
-        // directive Alpine yang dievaluasi, membuat SELURUH interaktivitas berbasis Alpine di semua
-        // halaman mati tanpa gejala lain yang jelas (bukan 404, bukan syntax error) - persis kegagalan
-        // yang sempat terjadi sebelum baris 'unsafe-eval' ini ditambahkan (lihat laporan pengujian).
+        // Menetapkan Content-Security-Policy yang hanya mengizinkan sumber dari origin sendiri; seluruh script (Tailwind, SweetAlert2, Chart.js, Leaflet, Alpine, face-api) disajikan lokal dari public/assets.
+        // Sumber luar yang masih diizinkan: Google Fonts (fonts.googleapis.com dan fonts.gstatic.com), tile peta OpenStreetMap untuk Leaflet, dan embed Google Maps pada halaman Detail Presensi.
+        // Menambahkan 'unsafe-inline' dan 'unsafe-eval' pada script-src karena Alpine.js mengevaluasi ekspresi (x-data, x-show, @click, dan sejenisnya) dengan new Function() dan view masih memakai script inline;
+        // tanpa 'unsafe-eval', Alpine tetap termuat tetapi seluruh interaktivitasnya gagal dieksekusi di semua halaman.
+        // Setiap CDN atau domain baru yang ditambahkan pada Blade wajib ditambahkan juga ke daftar ini, atau fitur terkait akan gagal dimuat browser tanpa pesan error yang jelas; uji terlebih dahulu di lingkungan lokal/staging.
         $response->headers->set(
             'Content-Security-Policy',
             "default-src 'self'; ".
@@ -54,17 +38,18 @@ class SecureHeaders
             "connect-src 'self'"
         );
 
-        // Membatasi izin perangkat: kamera dan geolokasi hanya untuk halaman ini sendiri (dibutuhkan presensi), mikrofon dimatikan.
+        // Membatasi izin perangkat: kamera dan geolokasi hanya untuk halaman sendiri (dibutuhkan presensi), sedangkan mikrofon dimatikan.
         $response->headers->set('Permissions-Policy', 'camera=(self), geolocation=(self), microphone=()');
 
-        // HSTS hanya dikirim pada koneksi HTTPS (pada HTTP lokal header ini diabaikan browser dan tidak berguna).
+        // Mengirim header HSTS (Strict-Transport-Security) hanya pada koneksi HTTPS, karena pada HTTP lokal header ini diabaikan browser.
         if ($request->isSecure()) {
             $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
         }
 
-        // Halaman setelah login berisi data pribadi: dilarang disimpan di cache browser sehingga tombol Back setelah logout tidak
-        // menampilkan halaman lama. Berkas gambar/unduhan (foto presensi, bukti) tidak ikut agar tetap boleh di-cache.
+        // Menentukan jenis konten response untuk membedakan halaman HTML dari berkas gambar/unduhan.
         $tipe = (string) $response->headers->get('Content-Type');
+        // Melarang penyimpanan cache browser untuk halaman HTML setelah login karena berisi data pribadi, agar tombol Back setelah logout tidak menampilkan halaman lama;
+        // berkas gambar/unduhan (foto presensi, bukti) tidak ikut dibatasi agar tetap boleh di-cache.
         if ($request->hasSession() && $request->session()->has('auth_user') && str_starts_with($tipe, 'text/html')) {
             $response->headers->set('Cache-Control', 'no-store, private');
         }

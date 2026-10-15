@@ -1,16 +1,9 @@
 {{--
-    Menyediakan form presensi masuk/pulang bersama, dikendalikan oleh Pengaturan Presensi:
-    - $pengaturan->gunakan_foto_selfie: menentukan apakah pengguna wajib mengambil foto lewat kamera
-      langsung (getUserMedia + snapshot) sebelum tombol submit aktif - berfungsi sama di HP maupun
-      laptop/webcam, dengan fallback pilih dari galeri kalau kamera tidak bisa diakses. Kalau Tidak,
-      presensi cukup klik tombol.
-    - $pengaturan->gunakan_radius_lokasi: menentukan apakah koordinat GPS browser diambil dulu
-      (otomatis saat form dimuat; browser memilih pembacaan dengan akurasi terbaik selama maksimal
-      ±15 detik) dan dikirim sebagai hidden input; validasi radius dilakukan di server (lihat
-      PresensiController). Formulir dikirim lewat fetch() (lihat presensi.js) sehingga bila presensi
-      ditolak, pesannya tampil di formulir dan foto yang sudah diambil tidak hilang.
-
-    Params: $aksi (route url), $label, $ikon, $tombolKelas
+    Menyediakan form presensi masuk/pulang yang dipakai bersama pada halaman Presensi, dengan perilaku mengikuti Pengaturan Presensi:
+    - gunakan_foto_selfie: mewajibkan foto dari kamera langsung (atau dari galeri bagi karyawan yang diizinkan admin) sebelum tombol submit aktif; bila nonaktif, presensi cukup dengan menekan tombol.
+    - gunakan_radius_lokasi: mengambil koordinat GPS secara otomatis saat form dimuat dan mengirimnya melalui hidden input; validasi radius dilakukan di server (lihat PresensiController).
+    Form dikirim melalui fetch() (lihat presensi.js) sehingga pesan penolakan tampil di form dan foto yang sudah diambil tidak hilang.
+    Parameter: $aksi (URL route tujuan), $label (teks tombol), $ikon (ikon tombol), $tombolKelas (kelas warna tombol).
 --}}
 <form method="POST" action="{{ $aksi }}" enctype="multipart/form-data"
     x-data='presensiForm({{ $pengaturan->gunakan_radius_lokasi ? 'true' : 'false' }}, {{ $pengaturan->gunakan_foto_selfie ? 'true' : 'false' }}, {{ ($bolehGaleri ?? false) ? 'true' : 'false' }}, @json(['lat' => $pengaturan->latitude, 'lon' => $pengaturan->longitude, 'radius' => $pengaturan->radiusMeter()]))'
@@ -20,7 +13,7 @@
     <input type="hidden" name="latitude" x-model="latitude">
     <input type="hidden" name="longitude" x-model="longitude">
     <input type="hidden" name="accuracy" x-model="accuracy">
-    {{-- Menandai asal foto (kamera/galeri) agar tercatat di data presensi untuk ditinjau admin. --}}
+    {{-- Menyediakan hidden input penanda asal foto (kamera/galeri) agar tercatat pada data presensi untuk ditinjau admin. --}}
     <input type="hidden" name="sumber_foto" x-model="sumberFoto">
 
     {{-- Menyediakan input dan alur pengambilan foto selfie ketika fitur foto selfie diaktifkan. --}}
@@ -28,7 +21,7 @@
         <input type="file" name="foto" accept="image/*" x-ref="inputFoto" class="hidden" @change="onFilePicked($event)">
 
         <div class="mb-4">
-            {{-- Menampilkan tampilan awal ketika belum ada foto dan kamera belum dibuka. --}}
+            {{-- Menampilkan tampilan awal berisi tombol Buka Kamera (dan Pilih dari Galeri bagi yang diizinkan) ketika kamera belum dibuka dan foto belum diambil. --}}
             <div x-show="!kameraAktif && !fotoPreview" x-cloak>
                 <div class="border-2 border-dashed border-outline-variant rounded-xl aspect-[3/4] sm:aspect-video flex flex-col items-center justify-center gap-3 bg-surface-container-low px-4 text-center">
                     <span class="material-symbols-outlined text-4xl text-secondary">photo_camera</span>
@@ -37,9 +30,7 @@
                         <button type="button" @click="bukaKamera()" class="bg-primary text-on-primary font-semibold text-caption px-4 py-2 rounded-full hover:shadow-md transition-all flex items-center gap-1.5">
                             <span class="material-symbols-outlined text-[18px]">photo_camera</span> Buka Kamera
                         </button>
-                        {{-- Tombol Galeri hanya ditampilkan jika karyawan diizinkan admin (mis. kamera HP
-                        sedang rusak - lihat Karyawan::bolehGaleri()). Menyembunyikan tombol saja BUKAN
-                        satu-satunya pertahanan - server tetap menolak permintaan galeri tanpa izin. --}}
+                        {{-- Menampilkan tombol Pilih dari Galeri hanya jika karyawan diizinkan admin (lihat Karyawan::bolehGaleri()); izin ini juga diperiksa ulang di server sehingga menyembunyikan tombol bukan satu-satunya pengaman. --}}
                         <button type="button" x-show="galeriAktif" x-cloak @click="$refs.inputFoto.click()" class="border border-outline-variant text-secondary font-semibold text-caption px-4 py-2 rounded-full hover:bg-surface-container-lowest transition-all flex items-center gap-1.5">
                             <span class="material-symbols-outlined text-[18px]">image</span> Pilih dari Galeri
                         </button>
@@ -48,7 +39,7 @@
                 </div>
             </div>
 
-            {{-- Menampilkan tampilan live saat kamera sedang aktif. --}}
+            {{-- Menampilkan tampilan kamera langsung beserta tombol Batal, Ambil Foto, dan Galeri ketika kamera sedang aktif. --}}
             <div x-show="kameraAktif" x-cloak>
                 <div class="relative rounded-xl overflow-hidden bg-black aspect-[3/4] sm:aspect-video">
                     <video x-ref="video" autoplay playsinline muted class="w-full h-full object-cover [transform:scaleX(-1)]"></video>
@@ -66,7 +57,7 @@
                 </div>
             </div>
 
-            {{-- Menampilkan pratinjau foto setelah foto berhasil diambil, beserta tombol untuk mengulanginya. --}}
+            {{-- Menampilkan pratinjau foto setelah berhasil diambil beserta tombol Ambil Ulang untuk mengulanginya. --}}
             <div x-show="fotoPreview" x-cloak class="relative">
                 <img :src="fotoPreview" alt="Pratinjau foto selfie presensi" class="w-full aspect-[3/4] sm:aspect-video object-cover rounded-xl">
                 <button type="button" x-show="!mengirim" @click="ulangiFoto()" class="absolute bottom-3 right-3 bg-surface-container-lowest/95 text-secondary text-caption font-semibold px-3.5 py-2 rounded-full shadow-sm hover:bg-surface-container-lowest flex items-center gap-1.5">
@@ -78,7 +69,7 @@
         </div>
     @endif
 
-    {{-- Menampilkan status pengambilan lokasi GPS ketika fitur radius lokasi diaktifkan: sedang mencari (beserta akurasi saat ini), siap (beserta akurasi dan jarak ke titik presensi), atau gagal/kurang akurat (beserta langkah perbaikannya). Tombol "Perbarui Lokasi" mencari ulang tanpa memuat ulang halaman. --}}
+    {{-- Menampilkan status pengambilan lokasi GPS ketika fitur radius lokasi diaktifkan: sedang mencari (beserta akurasi saat ini), siap (beserta akurasi dan jarak ke titik presensi), atau gagal/kurang akurat (beserta langkah perbaikannya). --}}
     @if($pengaturan->gunakan_radius_lokasi)
         <div class="mb-4 text-caption space-y-1.5">
             <template x-if="lokasiStatus === 'mencari'">
@@ -89,6 +80,7 @@
                 <p class="text-success flex items-center gap-1.5"><span class="material-symbols-outlined text-[16px]">location_on</span>
                     <span x-text="'Lokasi GPS siap (akurasi ±' + akurasiTeks + ' m)' + (jarakKeTitik !== null ? ' · sekitar ' + jarakKeTitik + ' m dari titik presensi' : '')"></span></p>
             </template>
+            {{-- Menampilkan peringatan ketika posisi karyawan tampak berada di luar radius presensi. --}}
             <template x-if="lokasiStatus === 'siap' && jelasDiLuarRadius">
                 <p class="text-error flex items-start gap-1.5"><span class="material-symbols-outlined text-[16px]">warning</span>
                     <span x-text="'Posisi Anda tampaknya di luar radius presensi (batas ' + Math.round(titik.radius) + ' m). Mendekatlah ke lokasi kerja lalu tekan Perbarui Lokasi.'"></span></p>
@@ -97,13 +89,14 @@
                 <p class="text-error flex items-start gap-1.5"><span class="material-symbols-outlined text-[16px]">location_off</span>
                     <span x-text="lokasiPesan"></span></p>
             </template>
+            {{-- Menampilkan tombol Perbarui Lokasi untuk mencari ulang lokasi GPS tanpa memuat ulang halaman. --}}
             <button type="button" x-show="lokasiStatus !== 'mencari' && !mengirim" x-cloak @click="perbaruiLokasi()" class="underline font-semibold text-secondary flex items-center gap-1">
                 <span class="material-symbols-outlined text-[16px]">my_location</span> Perbarui Lokasi
             </button>
         </div>
     @endif
 
-    {{-- Menampilkan pesan penolakan dari server (atau kegagalan kirim) secara tetap di formulir, lengkap dengan alasan dan langkah yang bisa dilakukan, beserta tombol Muat Ulang apabila hasil pengiriman belum pasti agar karyawan dapat memeriksa status presensi yang sebenarnya. --}}
+    {{-- Menampilkan pesan penolakan dari server (atau kegagalan kirim) secara tetap di form beserta tombol Muat Ulang Halaman ketika hasil pengiriman belum pasti, agar karyawan dapat memeriksa status presensi yang sebenarnya. --}}
     <div x-show="kesalahan" x-cloak role="alert" class="mb-4 p-3 rounded-lg border border-error/40 bg-error/5 text-error text-caption">
         <p x-text="kesalahan"></p>
         <button type="button" x-show="perluMuatUlang" x-cloak @click="muatUlang()" class="mt-2 underline font-semibold flex items-center gap-1">
@@ -111,7 +104,7 @@
         </button>
     </div>
 
-    {{-- Menampilkan tahap proses pengiriman yang sedang berjalan (memeriksa lokasi, memeriksa wajah, mengirim) agar karyawan tahu sistem sedang bekerja dan tidak menekan tombol berulang kali. --}}
+    {{-- Menampilkan tahap proses pengiriman yang sedang berjalan (memeriksa lokasi, memeriksa wajah, mengirim) agar karyawan mengetahui sistem sedang bekerja dan tidak menekan tombol berulang kali. --}}
     <div x-show="mengirim && !selesai && tahap" x-cloak role="status" aria-live="polite" class="mb-4 p-3 rounded-lg bg-primary/5 text-primary text-caption flex items-center gap-2">
         <span class="material-symbols-outlined text-[18px] animate-spin">progress_activity</span>
         <span x-text="tahap"></span>
@@ -123,7 +116,7 @@
         <span><span class="font-semibold" x-text="pesanSelesai"></span> Memuat status terbaru...</span>
     </div>
 
-    {{-- Menampilkan tombol aksi untuk mengirim presensi, dinonaktifkan sampai syarat (foto/lokasi) terpenuhi. --}}
+    {{-- Menampilkan tombol aksi untuk mengirim presensi; dinonaktifkan sampai syarat foto dan lokasi terpenuhi, dan teks serta ikonnya berubah sesuai tahap pengiriman. --}}
     <button type="submit" :disabled="!bisaSubmit || mengirim"
         class="w-full {{ $tombolKelas }} font-semibold py-3.5 rounded-xl hover:shadow-md transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:shadow-none">
         <template x-if="!mengirim">

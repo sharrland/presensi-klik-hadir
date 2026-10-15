@@ -1,11 +1,12 @@
-{{-- Menampilkan halaman detail riwayat presensi (hadir/terlambat/alpha) atau detail izin/sakit/cuti untuk satu tanggal karyawan. --}}
+{{-- Menampilkan halaman detail riwayat presensi untuk satu tanggal karyawan, berupa detail presensi (Hadir/Terlambat/Alpha) atau detail Izin/Sakit/Cuti yang sudah disetujui. --}}
 @extends('layouts.app')
 @section('title', 'Detail Presensi')
 
 @section('content')
-{{-- Menampilkan judul halaman, breadcrumb, dan tombol Koreksi Presensi khusus admin untuk data non-izin. --}}
+{{-- Menampilkan judul halaman dan breadcrumb navigasi Presensi > Riwayat Presensi > Detail. --}}
 <x-page-header title="Detail Presensi" subtitle="Rincian data presensi karyawan"
     :breadcrumb="[['label' => 'Presensi'], ['label' => 'Riwayat Presensi', 'url' => route('presensi.riwayat')], ['label' => 'Detail']]">
+    {{-- Menampilkan tombol Koreksi Presensi khusus role admin dan hanya untuk data selain izin. --}}
     @if($role === 'admin' && !$isIzin)
         <x-slot:action>
             <a href="{{ route('presensi.riwayat.edit', $presensi) }}" class="bg-primary-container text-on-primary-container font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2 w-fit">
@@ -15,12 +16,13 @@
     @endif
 </x-page-header>
 
+{{-- Menampilkan card rincian data presensi. --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-6 sm:p-8">
 
     @if($isIzin)
         {{-- Menampilkan detail presensi untuk kasus Izin/Sakit/Cuti yang sudah disetujui. --}}
 
-        {{-- Menampilkan informasi karyawan: Nama, Jabatan, dan Shift. --}}
+        {{-- Menampilkan informasi karyawan: Nama, Jabatan, dan Shift beserta jam shift. --}}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5 pb-6 mb-6 border-b border-outline-variant/20">
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Nama</p>
@@ -50,6 +52,7 @@
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Tanggal Ajuan</p>
                 <p class="text-body-md font-semibold">
+                    {{-- Menampilkan rentang tanggal ajuan izin; bila data ajuan tidak ditemukan, menampilkan tanggal presensi. --}}
                     @if($izinTerkait)
                         {{ $izinTerkait->tanggal_mulai->translatedFormat('d M Y') }} &ndash; {{ $izinTerkait->tanggal_selesai->translatedFormat('d M Y') }}
                     @else
@@ -63,7 +66,7 @@
             </div>
         </div>
 
-        {{-- Menampilkan informasi pendukung izin: Alasan dan Bukti (foto/file) beserta modal pratinjaunya. --}}
+        {{-- Menampilkan informasi pendukung izin: Alasan dan Bukti (foto/file) melalui partial izin.partials.daftar-bukti. --}}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5 pb-6 mb-6 border-b border-outline-variant/20">
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Alasan</p>
@@ -76,7 +79,7 @@
             <div></div>
         </div>
 
-        {{-- Menampilkan informasi tambahan apabila sebagian tanggal pengajuan izin/sakit/cuti ini bertepatan dengan Hari Libur yang ditambahkan setelah pengajuan disetujui ("Libur Mendadak"). --}}
+        {{-- Menampilkan informasi tambahan apabila sebagian tanggal ajuan izin/sakit/cuti bertepatan dengan Hari Libur yang ditambahkan setelah ajuan disetujui ("Libur Mendadak"). --}}
         @if($infoLiburMendadak)
             <div class="mb-6 pb-6 border-b border-outline-variant/20">
                 <div class="flex items-start gap-3 bg-tertiary-container/40 text-on-tertiary-container rounded-xl p-4">
@@ -132,7 +135,7 @@
             </div>
         </div>
 
-        {{-- Menampilkan data presensi masuk: Jam Masuk, Foto Presensi Masuk beserta pratinjaunya, dan Lokasi GPS Presensi Masuk. --}}
+        {{-- Menampilkan data presensi masuk: Jam Masuk, Foto Presensi Masuk beserta pratinjau ukuran penuh, dan Lokasi GPS Presensi Masuk. --}}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5 pb-6 mb-6 border-b border-outline-variant/20">
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Jam Masuk</p>
@@ -140,11 +143,13 @@
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-2">Foto Presensi Masuk</p>
+                {{-- Menampilkan foto presensi masuk sebagai gambar yang dapat diklik untuk membuka pratinjau; bila foto belum ada, menampilkan placeholder. --}}
                 @if($presensi->foto_masuk)
                     <div x-data="{ previewFotoMasuk: false }">
                         <button type="button" @click="previewFotoMasuk = true" title="Lihat foto ukuran penuh" class="block">
                             <img src="{{ route('presensi.foto', [$presensi, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-32 h-32 object-cover rounded-xl border border-outline-variant/30 hover:opacity-90 transition-opacity">
                         </button>
+                        {{-- Menampilkan modal pratinjau foto presensi masuk ukuran penuh yang dapat ditutup melalui tombol Tutup, klik di luar modal, atau tombol Escape. --}}
                         <div x-show="previewFotoMasuk" x-cloak @keydown.escape.window="previewFotoMasuk = false" @click.self="previewFotoMasuk = false"
                             class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
                             <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
@@ -159,9 +164,7 @@
                             </div>
                         </div>
                     </div>
-                    {{-- Menandai asal foto (kamera/galeri) - badge ditempatkan DI BAWAH foto presensi - dan peringatan jika pHash-nya terdeteksi mirip
-                    foto sebelumnya milik karyawan ini - keduanya murni PENANDA untuk ditinjau, bukan bukti
-                    pasti kecurangan (lihat App\Support\ImageHash untuk keterbatasannya). --}}
+                    {{-- Menampilkan badge asal foto (Kamera/Galeri) di bawah foto presensi, serta peringatan ketika foto terdeteksi mirip foto sebelumnya milik karyawan; keduanya hanya penanda untuk ditinjau, bukan bukti pasti kecurangan (lihat App\Support\ImageHash). --}}
                     <div class="flex flex-wrap items-center gap-1.5 mt-2">
                         @if($presensi->sumber_foto_masuk === 'galeri')
                             <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
@@ -178,13 +181,14 @@
                             </span>
                         @endif
                     </div>
-                    {{-- Menampilkan hasil Face Recognition foto presensi masuk DI BAWAH informasi sumber foto (Kamera/Galeri). --}}
+                    {{-- Menampilkan hasil Face Recognition foto presensi masuk di bawah informasi asal foto. --}}
                     @if($presensi->status_wajah_masuk)
                         <div class="mt-1.5">
                             <x-status-wajah :status="$presensi->status_wajah_masuk" :jarak="$presensi->jarak_wajah_masuk" />
                         </div>
                     @endif
                 @else
+                    {{-- Menampilkan placeholder ketika foto presensi masuk tidak tersedia. --}}
                     <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
                         <span class="material-symbols-outlined text-4xl">image</span>
                     </div>
@@ -192,6 +196,7 @@
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Lokasi Tercatat (Presensi Masuk)</p>
+                {{-- Menampilkan peta Google Maps beserta koordinat lokasi presensi masuk, atau pesan "Lokasi tidak tercatat" bila koordinat tidak tersedia. --}}
                 @if($presensi->latitude_masuk && $presensi->longitude_masuk)
                     <div class="w-48 h-32 rounded-xl overflow-hidden border border-outline-variant/30">
                         <iframe
@@ -207,7 +212,7 @@
             </div>
         </div>
 
-        {{-- Menampilkan data presensi pulang: Jam Pulang, Foto Presensi Pulang beserta pratinjaunya, dan Lokasi GPS Presensi Pulang. --}}
+        {{-- Menampilkan data presensi pulang: Jam Pulang, Foto Presensi Pulang beserta pratinjau ukuran penuh, dan Lokasi GPS Presensi Pulang. --}}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5 pb-6 mb-6 border-b border-outline-variant/20">
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Jam Pulang</p>
@@ -215,11 +220,13 @@
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-2">Foto Presensi Pulang</p>
+                {{-- Menampilkan foto presensi pulang sebagai gambar yang dapat diklik untuk membuka pratinjau; bila foto belum ada, menampilkan placeholder. --}}
                 @if($presensi->foto_pulang)
                     <div x-data="{ previewFotoPulang: false }">
                         <button type="button" @click="previewFotoPulang = true" title="Lihat foto ukuran penuh" class="block">
                             <img src="{{ route('presensi.foto', [$presensi, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-32 h-32 object-cover rounded-xl border border-outline-variant/30 hover:opacity-90 transition-opacity">
                         </button>
+                        {{-- Menampilkan modal pratinjau foto presensi pulang ukuran penuh yang dapat ditutup melalui tombol Tutup, klik di luar modal, atau tombol Escape. --}}
                         <div x-show="previewFotoPulang" x-cloak @keydown.escape.window="previewFotoPulang = false" @click.self="previewFotoPulang = false"
                             class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
                             <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
@@ -234,7 +241,7 @@
                             </div>
                         </div>
                     </div>
-                    {{-- Badge sumber foto ditempatkan DI BAWAH foto presensi; lihat penjelasan lengkap pada blok Foto Presensi Masuk di atas. --}}
+                    {{-- Menampilkan badge asal foto presensi pulang dan peringatan kemiripan foto dengan aturan yang sama seperti pada foto presensi masuk. --}}
                     <div class="flex flex-wrap items-center gap-1.5 mt-2">
                         @if($presensi->sumber_foto_pulang === 'galeri')
                             <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
@@ -251,13 +258,14 @@
                             </span>
                         @endif
                     </div>
-                    {{-- Menampilkan hasil Face Recognition foto presensi pulang DI BAWAH informasi sumber foto (Kamera/Galeri). --}}
+                    {{-- Menampilkan hasil Face Recognition foto presensi pulang di bawah informasi asal foto. --}}
                     @if($presensi->status_wajah_pulang)
                         <div class="mt-1.5">
                             <x-status-wajah :status="$presensi->status_wajah_pulang" :jarak="$presensi->jarak_wajah_pulang" />
                         </div>
                     @endif
                 @else
+                    {{-- Menampilkan placeholder ketika foto presensi pulang tidak tersedia. --}}
                     <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
                         <span class="material-symbols-outlined text-4xl">image</span>
                     </div>
@@ -265,6 +273,7 @@
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Lokasi Tercatat (Presensi Pulang)</p>
+                {{-- Menampilkan peta Google Maps beserta koordinat lokasi presensi pulang, atau pesan "Lokasi tidak tercatat" bila koordinat tidak tersedia. --}}
                 @if($presensi->latitude_pulang && $presensi->longitude_pulang)
                     <div class="w-48 h-32 rounded-xl overflow-hidden border border-outline-variant/30">
                         <iframe
@@ -285,9 +294,7 @@
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">
                     Status
-                    {{-- Label "(Sedang Berlangsung)"/"(Status Akhir)" hanya relevan saat ada status presensi
-                         utama yang ditampilkan - disembunyikan untuk baris Sebagian Hari yang tanggalnya
-                         belum tiba (lihat PresensiController::dataDetailPresensi()). --}}
+                    {{-- Menampilkan label "(Sedang Berlangsung)" atau "(Status Akhir)" hanya ketika ada status presensi utama; disembunyikan untuk baris Sebagian Hari yang tanggalnya belum tiba (lihat PresensiController::dataDetailPresensi()). --}}
                     @if($statusTampilan)
                         @if($sedangBerlangsung)
                             <span class="text-primary">(Sedang Berlangsung)</span>
@@ -297,14 +304,11 @@
                     @endif
                 </p>
                 <div class="flex flex-wrap items-center gap-1.5">
-                    {{-- Badge status utama disembunyikan (null) untuk baris "jaga-jaga" Sebagian Hari yang
-                         tanggal presensinya belum tiba - hanya badge Sebagian Hari di bawah yang tampil. --}}
+                    {{-- Menampilkan badge status utama; disembunyikan untuk baris Sebagian Hari yang tanggal presensinya belum tiba sehingga hanya badge Sebagian Hari yang tampil. --}}
                     @if($statusTampilan)
                         <x-status-presensi :status="$statusTampilan" />
                     @endif
-                    {{-- Menampilkan badge kedua ketika ada izin durasi "Jam" (beberapa jam) yang disetujui
-                         untuk tanggal ini, ditampilkan BERDAMPINGAN dengan status utama (Hadir/Terlambat/dst),
-                         bukan menggantikannya. Contoh: "Terlambat" + "Izin Sebagian Hari" tampil bersamaan. --}}
+                    {{-- Menampilkan badge kedua ketika ada izin berdurasi jam yang disetujui untuk tanggal ini, berdampingan dengan status utama (contoh: "Terlambat" bersama "Izin Sebagian Hari"). --}}
                     @isset($statusSebagianHari)
                         @if($statusSebagianHari)
                             <span class="inline-flex items-center px-2.5 py-1 rounded-full text-caption font-semibold bg-[#f3e5f5] text-[#7b1fa2]">{{ $statusSebagianHari }}</span>
@@ -314,25 +318,23 @@
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Keterangan Presensi</p>
-                {{-- Menampilkan $keteranganTampilan: keterangan MANUAL (diisi admin lewat Koreksi Presensi)
-                     jika sudah pernah diisi, atau kalimat otomatis jika belum - lihat
-                     PresensiController::dataDetailPresensi(). Menggunakan nl2br karena isinya bisa berupa
-                     2 baris (keterangan masuk/pulang beserta kalimat izin sebagian hari, dipisah "\n").
-                     Tetap di-escape (e()) sebelum nl2br agar aman dari XSS. --}}
+                {{-- Menampilkan $keteranganTampilan, yaitu keterangan manual dari Koreksi Presensi bila ada, atau keterangan otomatis bila belum diisi; nl2br dipakai karena isinya dapat terdiri dari dua baris, dan e() menjaga output tetap aman dari XSS. --}}
                 <p class="text-body-md">{!! nl2br(e($keteranganTampilan)) !!}</p>
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Keterangan Lembur</p>
+                {{-- Menampilkan keterangan lembur dari variabel $keteranganLembur. --}}
                 <p class="text-body-md">{{ $keteranganLembur }}</p>
             </div>
         </div>
 
         @if($isIzinJamSebagianHari)
-            {{-- Menampilkan info tambahan ajuan Izin/Sakit durasi "Jam" (Sebagian Hari) yang menyertai presensi hari ini: jam ajuan, alasan, dan bukti - dipindahkan ke sini karena baris ini sekarang memakai layout presensi biasa di atas, bukan layout izin sehari penuh. --}}
+            {{-- Menampilkan informasi tambahan ajuan Izin/Sakit berdurasi "Jam" (Sebagian Hari) yang menyertai presensi hari ini: jam ajuan, alasan, dan bukti. --}}
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5 pt-6 mt-6 border-t border-outline-variant/20">
                 <div>
                     <p class="text-caption text-on-surface-variant mb-1">Jam Ajuan {{ $izinTerkait->jenis }} (Sebagian Hari)</p>
                     <p class="text-body-md font-semibold">
+                        {{-- Menampilkan rentang jam ajuan (mulai - selesai WIB), atau tanda "-" bila rentang tidak tersedia. --}}
                         @php $rentangJam = $izinTerkait->rentangJam(); @endphp
                         @if($rentangJam)
                             {{ $rentangJam['mulai'] }} &ndash; {{ $rentangJam['selesai'] }} WIB

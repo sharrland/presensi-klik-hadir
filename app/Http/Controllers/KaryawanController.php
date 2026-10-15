@@ -21,25 +21,25 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
-// Digunakan untuk mengelola data master Karyawan beserta akun login, jabatan, dan shift-nya, meliputi daftar, tambah, ubah, lihat detail, dan hapus data.
+// Digunakan untuk mengelola data master karyawan, meliputi daftar, detail, penambahan, perubahan, dan penghapusan karyawan beserta akun login dan foto wajah referensinya.
 class KaryawanController extends Controller
 {
-    // Menentukan daftar kolom yang diizinkan untuk pengurutan data pada halaman daftar Karyawan.
+    // Menentukan kolom yang diizinkan sebagai dasar pengurutan agar parameter sort dari pengguna tidak dapat memakai kolom di luar daftar.
     private const SORTABLE = ['nama', 'jabatan', 'shift', 'status'];
 
-    // Digunakan untuk menyuntikkan PresensiService, dipakai memeriksa status presensi karyawan yang sedang berlangsung.
+    // Menyediakan layanan presensi untuk memeriksa status presensi karyawan yang sedang berlangsung.
     public function __construct(private PresensiService $presensiService)
     {
     }
 
-    // Menampilkan daftar Karyawan beserta data user, jabatan, dan shift terkait, dengan dukungan pencarian, filter jabatan/status, pengurutan, dan pagination.
+    // Menampilkan daftar karyawan dalam bentuk tabel dengan fitur pencarian, filter jabatan dan status, pengurutan, serta navigasi halaman.
     public function index(Request $request): View
     {
-        // Menentukan kolom dan arah pengurutan berdasarkan input pengguna, dengan nilai default nama menaik.
+        // Menentukan kolom dan arah pengurutan berdasarkan parameter permintaan, dengan nilai bawaan nama secara menaik.
         $sort = in_array($request->input('sort'), self::SORTABLE, true) ? $request->input('sort') : 'nama';
         $dir = $request->input('dir') === 'desc' ? 'desc' : 'asc';
 
-        // Menentukan pemetaan nama kolom pengurutan ke kolom tabel yang sesungguhnya, karena beberapa kolom berasal dari tabel relasi.
+        // Memetakan nama kolom pengurutan ke kolom tabel yang sebenarnya pada query.
         $sortMap = [
             'nama' => 'user.nama',
             'jabatan' => 'jabatan.nama_jabatan',
@@ -47,7 +47,7 @@ class KaryawanController extends Controller
             'status' => 'user.status',
         ];
 
-        // Mengambil data Karyawan beserta informasi user, jabatan, dan shift, disaring berdasarkan kata kunci pencarian, jabatan, dan status jika diisi.
+         // Mengambil data karyawan beserta informasi user, jabatan, dan shift.
          /** @var \Illuminate\Pagination\LengthAwarePaginator $karyawan */
         $karyawan = Karyawan::query()
             ->select('karyawan.*')
@@ -55,9 +55,8 @@ class KaryawanController extends Controller
             ->join('jabatan', 'jabatan.id_jabatan', '=', 'karyawan.id_jabatan')
             ->join('shift', 'shift.id_shift', '=', 'karyawan.id_shift')
             ->with(['user', 'jabatan', 'shift'])
+            // Menyediakan pencarian berdasarkan nama, jabatan, shift, dan nomor HP karyawan.
             ->when($request->filled('q'), function ($q) use ($request) {
-                // Karakter wildcard LIKE ('%' dan '_') di-escape lebih dulu lewat SearchTerm::like() agar
-                // diperlakukan sebagai karakter literal, bukan wildcard SQL (lihat Temuan #4 laporan pengujian).
                 $likeTerm = SearchTerm::like($request->q);
                 $q->where(function ($q2) use ($likeTerm) {
                     $q2->where('user.nama', 'like', $likeTerm)
@@ -66,19 +65,23 @@ class KaryawanController extends Controller
                         ->orWhere('karyawan.no_hp', 'like', $likeTerm);
                 });
             })
+            // Menyediakan filter berdasarkan jabatan dan status akun.
             ->when($request->filled('jabatan'), fn ($q) => $q->where('karyawan.id_jabatan', $request->jabatan))
             ->when($request->filled('status'), fn ($q) => $q->where('user.status', $request->status))
+            // Mengurutkan data sesuai kolom terpilih lalu membaginya per 10 data.
             ->orderBy($sortMap[$sort], $dir)
             ->paginate(10);
+        // Mempertahankan parameter pencarian, filter, dan pengurutan pada tautan navigasi halaman.
         $karyawan = $karyawan->withQueryString();
 
+        // Menampilkan halaman daftar karyawan beserta daftar jabatan untuk filter.
         return view('master-data.karyawan', [
             'karyawan' => $karyawan,
             'jabatanList' => Jabatan::orderBy('nama_jabatan')->get(),
         ]);
     }
 
-    // Menampilkan halaman form tambah Karyawan beserta daftar jabatan dan shift yang berstatus aktif.
+    // Menampilkan halaman form tambah karyawan beserta pilihan jabatan dan shift yang berstatus aktif.
     public function create(): View
     {
         return view('master-data.karyawan-create', [
@@ -87,14 +90,13 @@ class KaryawanController extends Controller
         ]);
     }
 
-    // Menangani proses penyimpanan data Karyawan baru beserta akun login yang menyertainya, dilakukan dalam satu transaksi database.
+    // Menyimpan data karyawan baru beserta akun login dan foto referensi wajah setelah divalidasi.
     public function store(Request $request): RedirectResponse
     {
-        // Menyeragamkan penulisan No. HP (spasi/tanda hubung dibuang) sebelum divalidasi.
+        // Menormalkan format nomor HP sebelum divalidasi.
         $request->merge(['no_hp' => AturanAkun::normalisasiNoHp($request->input('no_hp'))]);
 
-        // Memastikan data karyawan dan akun login valid, termasuk username/email unik, password 8-72 karakter (batas efektif enkripsi bcrypt),
-        // serta jabatan/shift yang dipilih berstatus aktif.
+        // Memastikan data akun, jabatan aktif, shift aktif, kontak, tanggal masuk, foto (JPG/PNG maksimal 5MB), dan data wajah valid sebelum disimpan.
         $data = $request->validate([
             'nama' => ['required', 'string', 'max:100'],
             'username' => AturanAkun::username(),
@@ -104,12 +106,8 @@ class KaryawanController extends Controller
             'id_shift' => ['required', Rule::exists('shift', 'id_shift')->where('status', 'aktif')],
             'no_hp' => ['nullable', 'string', 'regex:' . AturanAkun::POLA_NO_HP],
             'alamat' => ['nullable', 'string', 'max:500'],
-            // Menerima tanggal masuk di masa lalu, hari ini, maupun masa depan, sehingga karyawan baru dapat dijadwalkan lebih dulu.
             'tanggal_masuk' => ['required', 'date'],
-            // Status akun wajib dipilih admin saat menambah karyawan (Aktif/Nonaktif), sama seperti pada form edit.
             'status' => ['required', 'in:aktif,nonaktif'],
-            // Foto karyawan = data referensi Face Recognition (hanya JPG/PNG, maks 5MB; hanya admin yang dapat mengubahnya).
-            // face_descriptor = sidik wajah foto tsb hasil ekstraksi di browser admin (JSON 128 angka).
             'foto' => ['nullable', 'file', 'mimes:jpg,jpeg,png', 'mimetypes:image/jpeg,image/png', 'max:5120'],
             'face_descriptor' => ['nullable', 'string', 'max:8000'],
         ], AturanAkun::pesan() + [
@@ -121,16 +119,16 @@ class KaryawanController extends Controller
             'foto.uploaded' => 'Foto karyawan gagal diunggah. Pastikan ukurannya tidak melebihi batas server.',
         ]);
 
-        // Menolak penyimpanan foto SEBELUM data apa pun disimpan bila kolom foto referensi belum ada di database (migrasi
-        // belum dijalankan) - sebelumnya data karyawan sudah tersimpan lalu halaman error 500 saat menyimpan foto.
+        // Menangani kondisi ketika foto akan disimpan tetapi database belum memiliki kolom foto, sehingga proses dibatalkan dengan pesan error.
         if (($request->hasFile('foto') || $request->boolean('hapus_foto')) && ! $this->kolomFotoTersedia()) {
             Toast::error('Foto karyawan belum dapat disimpan karena database belum memiliki kolom foto (fitur Face Recognition). Jalankan perintah "php artisan migrate" lalu coba lagi.');
 
             return back()->withInput();
         }
 
-        // Menyimpan data akun User dan data Karyawan sekaligus dalam satu transaksi, agar keduanya konsisten (tidak ada akun tanpa data karyawan atau sebaliknya).
+        // Menyimpan data user dan data karyawan dalam satu transaksi agar keduanya tersimpan bersamaan atau dibatalkan bersamaan.
         $karyawan = DB::transaction(function () use ($data) {
+            // Menyimpan akun login karyawan ke dalam tabel user dengan role karyawan dan password yang telah di-hash.
             $user = User::create([
                 'nama' => $data['nama'],
                 'username' => $data['username'],
@@ -140,6 +138,7 @@ class KaryawanController extends Controller
                 'status' => $data['status'],
             ]);
 
+            // Menyimpan data karyawan ke dalam tabel karyawan yang terhubung dengan akun user.
             return Karyawan::create([
                 'id_user' => $user->id_user,
                 'id_jabatan' => $data['id_jabatan'],
@@ -150,34 +149,39 @@ class KaryawanController extends Controller
             ]);
         });
 
-        // Menyimpan foto referensi (bila diunggah) beserta sidik wajahnya; peringatan bila wajah pada foto tidak terbaca.
+        // Menyimpan foto referensi wajah karyawan dan memeriksa apakah wajah pada foto berhasil terbaca.
         $fotoTanpaWajah = $this->simpanFotoReferensi($request, $karyawan);
 
+        // Menampilkan pesan peringatan ketika wajah pada foto tidak terbaca, atau pesan sukses ketika data berhasil ditambahkan.
         if ($fotoTanpaWajah) {
             Toast::warning('Data karyawan berhasil ditambahkan, tetapi wajah pada foto tidak terbaca sehingga Face Recognition belum aktif untuk karyawan ini. Unggah foto wajah yang lebih jelas lewat halaman Edit.');
         } else {
             Toast::success('Data karyawan berhasil ditambahkan.');
         }
 
+        // Mengarahkan pengguna ke halaman daftar karyawan setelah proses penyimpanan.
         return redirect()->route('karyawan.index');
     }
 
-    // Menampilkan halaman detail Karyawan beserta data user, jabatan, shift, dan 10 riwayat presensi terbaru.
+    // Menampilkan halaman detail karyawan beserta 10 riwayat presensi terbaru.
     public function show(Karyawan $karyawan): View
     {
+        // Mengambil data karyawan beserta informasi user, jabatan, dan shift.
         $karyawan->load(['user', 'jabatan', 'shift']);
 
+        // Menampilkan data karyawan beserta riwayat presensi terbaru berdasarkan tanggal.
         return view('master-data.karyawan-show', [
             'item' => $karyawan,
             'riwayatPresensi' => $karyawan->presensi()->orderByDesc('tanggal')->limit(10)->get(),
         ]);
     }
 
-    // Menampilkan halaman form edit Karyawan, dengan daftar jabatan/shift yang aktif ditambah jabatan/shift yang sedang dipakai karyawan ini walau berstatus nonaktif, agar nilai terpilih tetap tampil di dropdown.
+    // Menampilkan halaman form ubah karyawan beserta pilihan jabatan dan shift aktif, termasuk jabatan dan shift yang sedang dipakai karyawan.
     public function edit(Karyawan $karyawan): View
     {
         $karyawan->load(['user', 'jabatan', 'shift']);
 
+        // Menyediakan pilihan jabatan dan shift yang berstatus aktif ditambah pilihan yang sedang digunakan karyawan agar tetap tampil.
         return view('master-data.karyawan-edit', [
             'item' => $karyawan,
             'jabatanList' => Jabatan::where('status', 'aktif')
@@ -191,18 +195,19 @@ class KaryawanController extends Controller
         ]);
     }
 
-    // Menangani proses pembaruan data Karyawan beserta akun login-nya, termasuk memberi peringatan bila shift diganti saat karyawan sedang dalam presensi yang belum selesai.
+    // Memperbarui data karyawan, akun login, dan foto referensi wajah berdasarkan hasil validasi.
     public function update(Request $request, Karyawan $karyawan): RedirectResponse
     {
+        // Mengambil data user yang terhubung dengan karyawan.
         $karyawan->load('user');
 
-        // Menyeragamkan penulisan No. HP (spasi/tanda hubung dibuang) sebelum divalidasi.
+        // Menormalkan format nomor HP sebelum divalidasi.
         $request->merge(['no_hp' => AturanAkun::normalisasiNoHp($request->input('no_hp'))]);
 
-        // Memastikan data karyawan dan akun login valid, dengan username/email unik (mengecualikan data ini sendiri) dan password bersifat opsional saat pembaruan.
-        // Jabatan/shift harus aktif, kecuali nilai yang sedang dipakai karyawan ini (agar karyawan dengan shift nonaktif tetap bisa diedit tanpa mengganti shift).
+        // Menyimpan jabatan dan shift lama agar tetap diizinkan sebagai pilihan walaupun sudah berstatus nonaktif.
         $idJabatanLama = $karyawan->id_jabatan;
         $idShiftLama = $karyawan->id_shift;
+        // Memastikan data akun, jabatan, shift, kontak, tanggal masuk, foto, dan permintaan hapus foto valid; password bersifat opsional.
         $data = $request->validate([
             'nama' => ['required', 'string', 'max:100'],
             'username' => AturanAkun::username($karyawan->id_user, $request->input('username') !== $karyawan->user->username),
@@ -212,11 +217,8 @@ class KaryawanController extends Controller
             'id_shift' => ['required', Rule::exists('shift', 'id_shift')->where(fn ($q) => $q->where('status', 'aktif')->orWhere('id_shift', $idShiftLama))],
             'no_hp' => ['nullable', 'string', 'regex:' . AturanAkun::POLA_NO_HP],
             'alamat' => ['nullable', 'string', 'max:500'],
-            // Menerima tanggal masuk di masa lalu, hari ini, maupun masa depan, sehingga karyawan baru dapat dijadwalkan lebih dulu.
             'tanggal_masuk' => ['required', 'date'],
             'status' => ['required', 'in:aktif,nonaktif'],
-            // Foto karyawan = data referensi Face Recognition (hanya JPG/PNG, maks 5MB; hanya admin yang dapat mengubahnya).
-            // face_descriptor = sidik wajah foto tsb hasil ekstraksi di browser admin (JSON 128 angka).
             'foto' => ['nullable', 'file', 'mimes:jpg,jpeg,png', 'mimetypes:image/jpeg,image/png', 'max:5120'],
             'face_descriptor' => ['nullable', 'string', 'max:8000'],
             'hapus_foto' => ['nullable', 'boolean'],
@@ -229,19 +231,18 @@ class KaryawanController extends Controller
             'foto.uploaded' => 'Foto karyawan gagal diunggah. Pastikan ukurannya tidak melebihi batas server.',
         ]);
 
-        // Menolak penyimpanan foto SEBELUM data apa pun disimpan bila kolom foto referensi belum ada di database (migrasi
-        // belum dijalankan) - sebelumnya data karyawan sudah tersimpan lalu halaman error 500 saat menyimpan foto.
+        // Menangani kondisi ketika foto akan disimpan atau dihapus tetapi database belum memiliki kolom foto, sehingga proses dibatalkan dengan pesan error.
         if (($request->hasFile('foto') || $request->boolean('hapus_foto')) && ! $this->kolomFotoTersedia()) {
             Toast::error('Foto karyawan belum dapat disimpan karena database belum memiliki kolom foto (fitur Face Recognition). Jalankan perintah "php artisan migrate" lalu coba lagi.');
 
             return back()->withInput();
         }
 
-        // Menentukan apakah shift diganti sekaligus karyawan sedang dalam presensi yang belum selesai pada shift lamanya, untuk ditampilkan sebagai peringatan setelah data disimpan (tidak memblokir penyimpanan).
+        // Menentukan apakah shift karyawan berubah dan apakah karyawan masih memiliki presensi yang belum selesai pada shift lamanya.
         $shiftBerubah = (int) $data['id_shift'] !== (int) $karyawan->id_shift;
         $sedangBerlangsung = $shiftBerubah && $this->karyawanSedangPresensiBerlangsung($karyawan);
 
-        // Memperbarui data akun User dan data Karyawan sekaligus dalam satu transaksi, termasuk memperbarui password hanya jika diisi.
+        // Memperbarui data user dan data karyawan dalam satu transaksi agar perubahan tersimpan secara utuh.
         DB::transaction(function () use ($data, $karyawan) {
             $userData = [
                 'nama' => $data['nama'],
@@ -250,13 +251,15 @@ class KaryawanController extends Controller
                 'status' => $data['status'],
             ];
 
-            // Menangani kondisi ketika password baru diisi, password disimpan dalam bentuk terenkripsi.
+            // Memperbarui password hanya apabila kolom password diisi.
             if (! empty($data['password'])) {
                 $userData['password'] = Hash::make($data['password']);
             }
 
+            // Memperbarui data akun login karyawan pada tabel user.
             $karyawan->user->update($userData);
 
+            // Memperbarui data karyawan pada tabel karyawan.
             $karyawan->update([
                 'id_jabatan' => $data['id_jabatan'],
                 'id_shift' => $data['id_shift'],
@@ -266,10 +269,10 @@ class KaryawanController extends Controller
             ]);
         });
 
-        // Memperbarui foto referensi: dihapus bila diminta, diganti bila ada foto baru; sidik wajah ikut diperbarui.
+        // Menyimpan, mengganti, atau menghapus foto referensi wajah karyawan sesuai input pengguna.
         $fotoTanpaWajah = $this->simpanFotoReferensi($request, $karyawan, (bool) ($data['hapus_foto'] ?? false));
 
-        // Menampilkan pesan sukses beserta peringatan tambahan apabila karyawan sedang dalam presensi yang belum selesai saat shift-nya diganti.
+        // Menampilkan pesan sesuai kondisi: peringatan jika wajah tidak terbaca, pemberitahuan jika presensi pada shift lama belum selesai, atau pesan sukses.
         if ($fotoTanpaWajah) {
             Toast::warning('Data karyawan diperbarui, tetapi wajah pada foto baru tidak terbaca sehingga Face Recognition belum aktif untuk karyawan ini. Unggah foto wajah yang lebih jelas.');
         } elseif ($sedangBerlangsung) {
@@ -281,28 +284,30 @@ class KaryawanController extends Controller
         return redirect()->route('karyawan.index');
     }
 
-    // Menghapus permanen data Karyawan beserta akun login-nya, hanya diizinkan apabila belum memiliki riwayat presensi/izin; jika sudah ada riwayat, disarankan menonaktifkan akun lewat halaman Edit.
+    // Menghapus data karyawan beserta akun login apabila belum memiliki riwayat presensi maupun izin.
     public function destroy(Karyawan $karyawan): RedirectResponse
     {
+        // Mengambil data user yang terhubung dengan karyawan.
         $karyawan->load('user');
 
-        // Memastikan karyawan belum memiliki riwayat presensi maupun izin sebelum data dihapus permanen.
+        // Menangani kondisi ketika karyawan sudah memiliki riwayat presensi atau izin, sehingga penghapusan dibatalkan dan pengguna diarahkan untuk menonaktifkan akun.
         if ($karyawan->presensi()->exists() || $karyawan->izin()->exists()) {
             Toast::error('Karyawan tidak dapat dihapus karena sudah memiliki riwayat presensi/izin. Nonaktifkan akunnya lewat halaman Edit (Status Akun) sebagai gantinya.');
 
             return back();
         }
 
-        // Menghapus file foto referensi dari storage agar tidak menjadi file yatim setelah data karyawan dihapus.
+        // Menghapus file foto wajah karyawan dari storage.
         $this->hapusFileFoto($karyawan->foto_wajah);
 
+        // Menyimpan data karyawan dan admin pelaku sebelum penghapusan untuk keperluan pencatatan log.
         $nama = $karyawan->user->nama;
         $username = $karyawan->user->username;
         $idKaryawan = $karyawan->id_karyawan;
         $idUser = $karyawan->id_user;
         $adminPelaku = session('auth_user');
 
-        // Menghapus akun User (data Karyawan ikut terhapus otomatis melalui relasi foreign key ON DELETE CASCADE), dengan menangani kegagalan akibat masih terhubung dengan data lain.
+        // Menghapus akun user (data karyawan ikut terhapus) dan menangani kondisi ketika penghapusan gagal karena masih terhubung dengan data lain.
         try {
             $karyawan->user->delete();
         } catch (\Illuminate\Database\QueryException $e) {
@@ -311,7 +316,7 @@ class KaryawanController extends Controller
             return back();
         }
 
-        // Mencatat log audit penghapusan permanen (siapa menghapus siapa dan kapan), sebagai jejak yang dapat ditelusuri karena penghapusan ini bersifat permanen tanpa mekanisme pemulihan.
+        // Mencatat log penghapusan karyawan beserta admin pelaku dan waktu penghapusan.
         Log::info('Karyawan dihapus permanen', [
             'dihapus_oleh_id_user' => $adminPelaku['id_user'] ?? null,
             'dihapus_oleh_username' => $adminPelaku['username'] ?? null,
@@ -322,32 +327,33 @@ class KaryawanController extends Controller
             'waktu' => now()->toDateTimeString(),
         ]);
 
-        // Menampilkan pesan sukses setelah data berhasil dihapus.
+        // Menampilkan pesan sukses setelah karyawan berhasil dihapus.
         Toast::success('Data karyawan berhasil dihapus.');
 
+        // Mengarahkan pengguna ke halaman daftar karyawan setelah proses penghapusan.
         return redirect()->route('karyawan.index');
     }
 
-    // Menentukan apakah karyawan sedang memiliki presensi "Sedang Berlangsung" (sudah presensi masuk, belum presensi pulang, dan shift belum berakhir), dipakai untuk memperingatkan admin sebelum shift diganti.
+    // Menentukan apakah karyawan masih memiliki presensi hari ini yang sedang berlangsung (belum presensi pulang).
     private function karyawanSedangPresensiBerlangsung(Karyawan $karyawan): bool
     {
+        // Mengambil data shift karyawan yang belum dimuat.
         $karyawan->loadMissing('shift');
         $presensi = $this->presensiService->presensiHariIni($karyawan);
 
-        // Memastikan baris presensi hari ini tersedia sebelum status "sedang berlangsung" dapat ditentukan.
+        // Menangani kondisi ketika karyawan belum memiliki presensi hari ini dengan mengembalikan nilai false.
         if (! $presensi) {
             return false;
         }
 
+        // Mengambil status sedang berlangsung dari layanan presensi.
         return $this->presensiService->statusTampilan($presensi)['sedang_berlangsung'];
     }
 
-    // Mengambil id_user milik akun yang sedang login dari data sesi.
-    // Menyimpan/mengganti/menghapus foto referensi Face Recognition seorang karyawan. Mengembalikan true bila foto baru
-    // tersimpan tetapi sidik wajahnya tidak valid (wajah tidak terbaca di browser), sehingga verifikasi wajah belum aktif.
+    // Menyimpan, mengganti, atau menghapus foto referensi wajah karyawan, dan mengembalikan true jika wajah pada foto tidak terbaca.
     private function simpanFotoReferensi(Request $request, Karyawan $karyawan, bool $hapus = false): bool
     {
-        // Menghapus foto saat admin meminta (tanpa mengganti dengan foto baru).
+        // Menangani permintaan hapus foto tanpa unggahan baru dengan menghapus file serta data wajah karyawan.
         if ($hapus && ! $request->hasFile('foto')) {
             $this->hapusFileFoto($karyawan->foto_wajah);
             $karyawan->update(['foto_wajah' => null, 'face_descriptor' => null]);
@@ -355,14 +361,17 @@ class KaryawanController extends Controller
             return false;
         }
 
+        // Menangani kondisi ketika tidak ada foto yang diunggah sehingga data foto tidak diubah.
         if (! $request->hasFile('foto')) {
             return false;
         }
 
+        // Menyimpan foto baru ke storage privat dan menyusun data deskriptor wajah dari hasil pembacaan wajah.
         $pathBaru = $request->file('foto')->store('karyawan/foto', 'presensi_private');
         $descriptor = FaceRecognition::susunDescriptor($request->input('face_descriptor'));
         $pathLama = $karyawan->foto_wajah;
 
+        // Memperbarui data foto karyawan, dan menghapus file baru apabila penyimpanan database gagal agar tidak ada file yatim.
         try {
             $karyawan->update(['foto_wajah' => $pathBaru, 'face_descriptor' => $descriptor]);
         } catch (\Throwable $e) {
@@ -371,19 +380,20 @@ class KaryawanController extends Controller
             throw $e;
         }
 
-        // Foto lama baru dihapus setelah foto baru berhasil tersimpan.
+        // Menghapus file foto lama setelah foto baru berhasil disimpan.
         $this->hapusFileFoto($pathLama);
 
+        // Mengembalikan true apabila deskriptor wajah tidak berhasil dibuat.
         return $descriptor === null;
     }
 
-    // Memeriksa apakah kolom foto referensi Face Recognition (foto_wajah & face_descriptor) sudah ada di tabel karyawan.
+    // Memastikan kolom foto wajah dan deskriptor wajah sudah tersedia pada tabel karyawan.
     private function kolomFotoTersedia(): bool
     {
         return Skema::punya('karyawan', ['foto_wajah', 'face_descriptor']);
     }
 
-    // Menghapus satu file foto referensi dari disk privat (abaikan bila path kosong).
+    // Menghapus file foto dari storage privat apabila path foto tersedia.
     private function hapusFileFoto(?string $path): void
     {
         if ($path) {
@@ -391,6 +401,7 @@ class KaryawanController extends Controller
         }
     }
 
+    // Mengambil ID user yang sedang login dari data sesi.
     private function currentUserId(): int
     {
         return request()->session()->get('auth_user')['id_user'];
