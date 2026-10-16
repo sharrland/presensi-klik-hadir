@@ -1,7 +1,7 @@
-// Digunakan untuk menampung fungsi dan event handler JS inti aplikasi (toast notifikasi dan konfirmasi form) yang dipakai di seluruh halaman.
-
-// Menampilkan pesan notifikasi (toast) SweetAlert2 di pojok kanan atas, berdasarkan jenis dan pesan yang dikirim dari server.
+// Digunakan untuk menampung fungsi dan event handler JS inti aplikasi (toast notifikasi dan konfirmasi form) yang dipakai di seluruh halaman, termasuk halaman tamu.
+// Menampilkan pesan notifikasi (toast) SweetAlert2 di pojok kanan atas berdasarkan jenis dan pesan yang dikirim dari server; pesan error tampil sedikit lebih lama dibandingkan jenis lainnya.
 function showToast(type, message) {
+    // Menampilkan dialog konfirmasi penghapusan data kepada pengguna.
     Swal.fire({
         toast: true,
         position: 'top-end',
@@ -13,13 +13,13 @@ function showToast(type, message) {
     });
 }
 
-// Menangani konfirmasi sebelum submit untuk form berclass "js-confirm-delete", menampilkan dialog SweetAlert2 sebelum data benar-benar dihapus.
+// Menangani konfirmasi sebelum submit untuk form berkelas "js-confirm-delete" dengan menampilkan dialog SweetAlert2 sebelum data benar-benar dihapus; teks dialog dapat disesuaikan melalui atribut data-confirm-text.
 document.addEventListener('submit', function (e) {
     const form = e.target;
-    // Memastikan event ini hanya diproses untuk form yang memang ditandai sebagai aksi hapus.
+    // Memastikan event hanya diproses untuk form yang ditandai sebagai aksi hapus.
     if (!form.classList || !form.classList.contains('js-confirm-delete')) return;
     e.preventDefault();
-    // Menampilkan pesan konfirmasi penghapusan data kepada pengguna.
+    // Menampilkan dialog konfirmasi aksi dengan judul, teks, ikon, dan warna tombol sesuai atribut data-confirm-* pada form, atau nilai bawaan bila atribut tidak diisi.
     Swal.fire({
         title: 'Yakin ingin menghapus?',
         text: form.dataset.confirmText || 'Data yang dihapus tidak dapat dikembalikan.',
@@ -30,18 +30,17 @@ document.addEventListener('submit', function (e) {
         confirmButtonText: 'Ya, hapus',
         cancelButtonText: 'Batal',
     }).then((result) => {
-        // Menangani kondisi ketika pengguna menekan tombol konfirmasi, sehingga form dikirim (submit) untuk memproses penghapusan.
+        // Menangani kondisi ketika pengguna menekan tombol konfirmasi dengan mengirim form (submit) untuk memproses penghapusan.
         if (result.isConfirmed) form.submit();
     });
 });
 
-// Menangani konfirmasi sebelum submit untuk form berclass "js-confirm-action", dipakai pada aksi penting selain hapus (misalnya menyetujui/menolak pengajuan izin), dengan judul/pesan/ikon/warna yang dapat disesuaikan lewat atribut data-confirm-*.
+// Menangani konfirmasi sebelum submit untuk form berkelas "js-confirm-action", dipakai pada aksi penting selain hapus (misalnya menyetujui/menolak pengajuan izin atau menyimpan koreksi presensi), dengan judul, pesan, ikon, dan warna tombol yang dapat disesuaikan melalui atribut data-confirm-*.
 document.addEventListener('submit', function (e) {
     const form = e.target;
-    // Memastikan event ini hanya diproses untuk form yang memang ditandai membutuhkan konfirmasi aksi.
+    // Memastikan event hanya diproses untuk form yang ditandai membutuhkan konfirmasi aksi.
     if (!form.classList || !form.classList.contains('js-confirm-action')) return;
     e.preventDefault();
-    // Menampilkan pesan konfirmasi aksi kepada pengguna, dengan judul, teks, dan warna tombol sesuai data yang dikirim dari form.
     Swal.fire({
         title: form.dataset.confirmTitle || 'Yakin ingin melanjutkan?',
         text: form.dataset.confirmText || '',
@@ -52,7 +51,7 @@ document.addEventListener('submit', function (e) {
         confirmButtonText: form.dataset.confirmButtonText || 'Ya, lanjutkan',
         cancelButtonText: 'Batal',
     }).then((result) => {
-        // Menangani kondisi ketika pengguna menekan tombol konfirmasi, sehingga form dikirim (submit) untuk melanjutkan aksi.
+        // Menangani kondisi ketika pengguna menekan tombol konfirmasi dengan mengirim form (submit) untuk melanjutkan aksi.
         if (result.isConfirmed) form.submit();
     });
 });

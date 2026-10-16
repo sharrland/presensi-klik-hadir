@@ -1,27 +1,29 @@
-{{-- Menampilkan daftar bukti (foto) sebuah pengajuan Izin/Sakit/Cuti (maksimal 3 gambar): setiap bukti punya tombol
-     pratinjau (modal ukuran penuh) dan tombol unduh dengan nama file asli. Dipakai oleh izin-detail.blade.php dan
-     presensi/riwayat-detail.blade.php. Variabel yang dibutuhkan: $izin (model App\Models\Izin, boleh null).
-     Bukti lama non-gambar (mis. PDF dari sebelum fitur ini) tidak punya pratinjau, hanya tautan buka di tab baru. --}}
+{{-- Menampilkan daftar bukti (foto) sebuah pengajuan izin, sakit, atau cuti (maksimal 3 gambar) beserta tombol pratinjau dan unduhan. --}}
 @php
+    // Mengambil daftar bukti dari data pengajuan, atau daftar kosong apabila data pengajuan tidak tersedia.
     $daftarBukti = isset($izin) && $izin ? $izin->daftarBukti() : [];
 @endphp
 
+{{-- Menampilkan pesan informasi ketika pengajuan tidak memiliki bukti. --}}
 @if(count($daftarBukti) === 0)
     <p class="text-body-md text-on-surface-variant">Tidak ada bukti</p>
 @else
+    {{-- Menampilkan daftar bukti beserta modal pratinjau; pratinjau ditutup menggunakan tombol Escape. --}}
     <div x-data="{ pratinjau: null }" @keydown.escape.window="pratinjau = null" class="space-y-2">
+        {{-- Menampilkan setiap bukti beserta ikon, nama file, dan tombol unduh. --}}
         @foreach($daftarBukti as $i => $bukti)
             <div class="flex items-center gap-2">
                 <span class="material-symbols-outlined text-lg shrink-0 text-on-surface-variant">{{ $bukti['gambar'] ? 'image' : 'description' }}</span>
+                {{-- Menampilkan tombol untuk membuka pratinjau gambar ukuran penuh dalam modal apabila bukti berupa gambar. --}}
                 @if($bukti['gambar'])
-                    {{-- Membuka pratinjau gambar ukuran penuh dalam modal. --}}
                     <button type="button" @click="pratinjau = {{ $i }}" title="Lihat bukti: {{ $bukti['nama'] }}"
                         class="flex-1 min-w-0 truncate text-left text-body-md font-semibold text-primary hover:underline">{{ $bukti['nama'] }}</button>
                 @else
+                    {{-- Mengarahkan pengguna ke file bukti pada tab baru apabila bukti bukan gambar. --}}
                     <a href="{{ route('izin.bukti', [$izin, $i]) }}" target="_blank" rel="noopener" title="Buka bukti: {{ $bukti['nama'] }}"
                         class="flex-1 min-w-0 truncate text-body-md font-semibold text-primary hover:underline">{{ $bukti['nama'] }}</a>
                 @endif
-                {{-- Mengunduh bukti dengan nama file asli yang dilampirkan karyawan. --}}
+                {{-- Menampilkan tombol/aksi untuk mengunduh bukti dengan nama file asli yang dilampirkan karyawan. --}}
                 <a href="{{ route('izin.bukti.unduh', [$izin, $i]) }}" title="Unduh bukti"
                     class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant hover:bg-surface-container-low transition-all">
                     <span class="material-symbols-outlined text-lg">download</span>
@@ -29,7 +31,7 @@
             </div>
         @endforeach
 
-        {{-- Menampilkan modal pratinjau gambar bukti ukuran penuh; ditutup lewat tombol x, klik area gelap, atau tombol Esc. --}}
+        {{-- Menampilkan modal pratinjau gambar bukti ukuran penuh; ditutup lewat tombol x, klik area gelap, atau tombol Escape. --}}
         @foreach($daftarBukti as $i => $bukti)
             @if($bukti['gambar'])
                 <div x-show="pratinjau === {{ $i }}" x-cloak @click.self="pratinjau = null"

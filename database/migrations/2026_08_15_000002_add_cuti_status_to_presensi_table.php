@@ -3,24 +3,22 @@
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Support\Facades\DB;
 
-/**
- * Menambahkan status 'Cuti' pada kolom status tabel presensi. Sebelumnya
- * pengajuan Cuti yang disetujui ditulis dengan status 'Izin' karena enum
- * status belum mengenal 'Cuti', migration ini memisahkan status tersebut
- * agar rekap presensi bisa membedakan Izin / Sakit / Cuti masing-masing
- * dengan kode & warna sendiri.
- */
+// Digunakan untuk menambahkan status Cuti pada kolom status tabel presensi.
 return new class extends Migration
 {
+    // Memperluas daftar nilai ENUM status presensi dengan status Cuti ketika migrasi dijalankan.
     public function up(): void
     {
+        // Mengubah kolom status pada tabel presensi agar menerima nilai Cuti.
         DB::statement("ALTER TABLE `presensi` MODIFY `status` ENUM('Hadir','Terlambat','Izin','Sakit','Alpha','Cuti') NOT NULL");
     }
 
+    // Mengembalikan daftar status presensi ke kondisi sebelumnya ketika migrasi dibatalkan.
     public function down(): void
     {
-        // Mengembalikan baris berstatus Cuti menjadi Izin sebelum enum status dipersempit kembali.
+        // Mengubah data presensi berstatus Cuti menjadi Izin agar tidak ada nilai di luar daftar status lama.
         DB::statement("UPDATE `presensi` SET `status` = 'Izin' WHERE `status` = 'Cuti'");
+        // Mengembalikan kolom status pada tabel presensi ke daftar nilai tanpa Cuti.
         DB::statement("ALTER TABLE `presensi` MODIFY `status` ENUM('Hadir','Terlambat','Izin','Sakit','Alpha') NOT NULL");
     }
 };

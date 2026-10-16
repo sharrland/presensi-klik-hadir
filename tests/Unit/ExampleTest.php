@@ -4,10 +4,10 @@ namespace Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
 
-// Pengujian unit contoh. Namespace sebelumnya salah (Tests\Feature) sehingga bentrok dengan tests/Feature/ExampleTest.php dan PHPUnit
-// berhenti dengan "Cannot declare class ExampleTest".
+// Digunakan sebagai contoh pengujian unit bawaan Laravel untuk memastikan lingkungan pengujian berjalan.
 class ExampleTest extends TestCase
 {
+    // Memastikan lingkungan pengujian unit berfungsi dengan asersi sederhana yang selalu benar.
     public function test_that_true_is_true(): void
     {
         $this->assertTrue(true);

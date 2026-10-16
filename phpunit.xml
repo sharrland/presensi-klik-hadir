@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- Digunakan untuk mengatur konfigurasi PHPUnit pada aplikasi presensi, meliputi kelompok pengujian, cakupan sumber kode, dan variabel lingkungan khusus pengujian. -->
 <phpunit xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:noNamespaceSchemaLocation="vendor/phpunit/phpunit/phpunit.xsd"
          bootstrap="vendor/autoload.php"
          colors="true"
 >
+    <!-- Menentukan kelompok pengujian: Unit (folder tests/Unit) dan Feature (folder tests/Feature). -->
     <testsuites>
         <testsuite name="Unit">
             <directory>tests/Unit</directory>
@@ -12,23 +14,32 @@
             <directory>tests/Feature</directory>
         </testsuite>
     </testsuites>
+    <!-- Menentukan folder app sebagai sumber kode yang dicakup pada analisis cakupan pengujian. -->
     <source>
         <include>
             <directory>app</directory>
         </include>
     </source>
+    <!-- Menentukan variabel lingkungan khusus pengujian agar tidak memakai konfigurasi aplikasi yang sebenarnya. -->
     <php>
+        <!-- Menjalankan aplikasi pada lingkungan testing. -->
         <env name="APP_ENV" value="testing"/>
+        <!-- Mengurangi jumlah putaran bcrypt menjadi 4 agar pembuatan hash password pada pengujian berjalan lebih cepat. -->
         <env name="BCRYPT_ROUNDS" value="4"/>
+        <!-- Menyimpan cache pada memori (array) sehingga tidak ada data cache yang tersisa antar pengujian. -->
         <env name="CACHE_DRIVER" value="array"/>
-        <!-- PENTING: pengujian memakai RefreshDatabase (migrate:fresh) sehingga HARUS memakai database TERPISAH, bukan database aplikasi.
-             Buat database kosong bernama presensi_resto_test (mis. di phpMyAdmin) sebelum menjalankan "php artisan test". force="true"
-             memastikan nilai ini tidak tertimpa DB_DATABASE dari file .env. -->
+        <!-- Memastikan pengujian memakai database terpisah (presensi_resto_test), bukan database aplikasi, karena RefreshDatabase menjalankan migrate:fresh yang menghapus seluruh data. -->
+        <!-- Buat database kosong dengan nama tersebut (misalnya melalui phpMyAdmin) sebelum menjalankan php artisan test; atribut force=true menjaga nilai ini agar tidak tertimpa DB_DATABASE dari file .env. -->
         <env name="DB_DATABASE" value="presensi_resto_test" force="true"/>
+        <!-- Menampung email pada memori (array) sehingga tidak ada email yang benar-benar terkirim saat pengujian. -->
         <env name="MAIL_MAILER" value="array"/>
+        <!-- Menonaktifkan Laravel Pulse selama pengujian. -->
         <env name="PULSE_ENABLED" value="false"/>
+        <!-- Menjalankan antrean secara sinkron agar job langsung diproses pada pengujian. -->
         <env name="QUEUE_CONNECTION" value="sync"/>
+        <!-- Menyimpan sesi pada memori (array) sehingga tidak bergantung pada penyimpanan sesi yang sebenarnya. -->
         <env name="SESSION_DRIVER" value="array"/>
+        <!-- Menonaktifkan Laravel Telescope selama pengujian. -->
         <env name="TELESCOPE_ENABLED" value="false"/>
     </php>
 </phpunit>

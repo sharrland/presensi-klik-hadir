@@ -1,14 +1,16 @@
-{{-- Menampilkan halaman detail pengajuan izin/sakit/cuti/lembur. --}}
+{{-- Menampilkan halaman detail pengajuan izin, sakit, cuti, dan lembur beserta status keputusan dan informasi tambahan. --}}
 @extends('layouts.app')
 @section('title', 'Detail Pengajuan ' . $item->jenis)
 
 @section('content')
+{{-- Menampilkan judul halaman beserta navigasi breadcrumb untuk detail pengajuan. --}}
 <x-page-header title="Detail Pengajuan {{ $item->jenis }}" subtitle="Rincian data pengajuan yang diajukan"
     :breadcrumb="[['label' => 'Presensi'], ['label' => 'Pengajuan', 'url' => route('izin.index')], ['label' => 'Detail']]">
-    {{-- Membatasi tampilan tombol hapus/edit hanya untuk pemilik pengajuan yang masih Menunggu. --}}
+    {{-- Membatasi tampilan tombol hapus dan edit hanya untuk pemilik pengajuan yang masih berstatus Menunggu. --}}
     @if($item->status === 'Menunggu' && $isPemilik)
         <x-slot name="action">
             <div class="flex items-center gap-3">
+                {{-- Menampilkan tombol/aksi untuk menghapus pengajuan beserta konfirmasi sebelum data dihapus. --}}
                 <form method="POST" action="{{ route('izin.destroy', $item) }}" class="js-confirm-delete"
                     data-confirm-text="Pengajuan {{ $item->jenis }} ini akan dihapus dan tidak dapat dikembalikan.">
                     @csrf @method('DELETE')
@@ -16,6 +18,7 @@
                         <span class="material-symbols-outlined text-lg">delete</span> Hapus
                     </button>
                 </form>
+                {{-- Mengarahkan pengguna ke halaman edit pengajuan melalui tombol Edit. --}}
                 <a href="{{ route('izin.edit', $item) }}" class="bg-primary-container text-on-primary-container font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
                     <span class="material-symbols-outlined text-lg">edit</span> Edit
                 </a>
@@ -24,6 +27,7 @@
     @endif
 </x-page-header>
 
+{{-- Menampilkan wadah utama yang memuat rincian data pengajuan. --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-6 sm:p-8">
 
     {{-- Menampilkan tampilan khusus ketika jenis pengajuan adalah Lembur. --}}
@@ -31,7 +35,7 @@
         {{-- Mengambil rentang jam lembur dari data pengajuan. --}}
         @php $rentang = $item->rentangLembur(); @endphp
 
-        {{-- Menampilkan data karyawan, shift, dan tanggal lembur. --}}
+        {{-- Menampilkan data karyawan, shift beserta jam kerjanya, dan tanggal lembur. --}}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5 pb-6 mb-6 border-b border-outline-variant/20">
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Karyawan</p>
@@ -56,6 +60,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5">
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Rentang Jam Lembur</p>
+                {{-- Menampilkan rentang jam lembur dalam WIB, atau keterangan belum ditentukan ketika data belum tersedia. --}}
                 <p class="text-body-md font-semibold">{{ $rentang ? $rentang['mulai'] . ' - ' . $rentang['selesai'] . ' WIB' : 'Belum ditentukan' }}</p>
             </div>
             <div>
@@ -64,16 +69,18 @@
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Status</p>
+                {{-- Menampilkan status pengajuan dalam bentuk badge. --}}
                 <x-status-presensi :status="$item->status" />
+                {{-- Menampilkan nama pemutus dan waktu keputusan ketika pengajuan sudah diputuskan. --}}
                 @if($item->diputuskan_pada)
                     <p class="text-caption text-on-surface-variant mt-1">Diputuskan oleh {{ $item->pemutus?->nama ?? '-' }} pada {{ $item->diputuskan_pada->format('d/m/Y H:i') }} WIB</p>
                 @endif
             </div>
         </div>
 
-    {{-- Menampilkan tampilan khusus ketika jenis pengajuan adalah Izin/Sakit/Cuti. --}}
     @else
-        {{-- Menampilkan data karyawan, jenis izin, dan rentang tanggal pengajuan. --}}
+        {{-- Menampilkan tampilan khusus ketika jenis pengajuan adalah Izin, Sakit, atau Cuti. --}}
+        {{-- Menampilkan data karyawan, jenis izin beserta durasinya, dan rentang tanggal pengajuan. --}}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5 pb-6 mb-6 border-b border-outline-variant/20">
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Karyawan</p>
@@ -85,6 +92,7 @@
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">{{ $item->durasi === 'Jam' ? 'Tanggal & Jam Pengajuan' : 'Rentang Tanggal Pengajuan' }}</p>
+                {{-- Menampilkan tanggal beserta rentang jam apabila durasi Beberapa Jam, atau rentang tanggal apabila durasi Sehari Penuh. --}}
                 @if($item->durasi === 'Jam')
                     @php $rentangJam = $item->rentangJam(); @endphp
                     <p class="text-body-md font-semibold">
@@ -99,11 +107,11 @@
             </div>
         </div>
 
-        {{-- Menampilkan bukti, alasan, dan status pengajuan (urutan: Bukti, Alasan, Status). --}}
+        {{-- Menampilkan bukti, alasan, dan status pengajuan. --}}
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5">
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Bukti (Foto)</p>
-                {{-- Menampilkan daftar bukti (maksimal 3 gambar) beserta pratinjau dan unduhannya. --}}
+                {{-- Menampilkan daftar bukti (foto) pengajuan beserta pratinjau dan unduhannya dari tampilan parsial daftar bukti. --}}
                 @include('izin.partials.daftar-bukti', ['izin' => $item])
             </div>
             <div>
@@ -113,19 +121,21 @@
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Status</p>
                 <x-status-presensi :status="$item->status" />
+                {{-- Menampilkan nama pemutus dan waktu keputusan ketika pengajuan sudah diputuskan. --}}
                 @if($item->diputuskan_pada)
                     <p class="text-caption text-on-surface-variant mt-1">Diputuskan oleh {{ $item->pemutus?->nama ?? '-' }} pada {{ $item->diputuskan_pada->format('d/m/Y H:i') }} WIB</p>
                 @endif
             </div>
         </div>
 
-        {{-- Menampilkan informasi tambahan apabila sebagian tanggal pengajuan ini bertepatan dengan Hari Libur yang ditambahkan setelah pengajuan disetujui ("Libur Mendadak"). --}}
+        {{-- Menampilkan pesan informasi ketika sebagian tanggal pengajuan bertepatan dengan hari libur yang ditambahkan setelah pengajuan dibuat. --}}
         @if($infoLiburMendadak)
             <div class="mt-6 pt-6 border-t border-outline-variant/20">
                 <div class="flex items-start gap-3 bg-tertiary-container/40 text-on-tertiary-container rounded-xl p-4">
                     <span class="material-symbols-outlined text-xl shrink-0">info</span>
                     <div>
                         <p class="text-body-md font-semibold mb-1">Informasi</p>
+                        {{-- Menampilkan setiap pesan informasi libur mendadak. --}}
                         @foreach($infoLiburMendadak['pesan'] as $pesan)
                             <p class="text-body-md">{{ $pesan }}</p>
                         @endforeach
@@ -135,6 +145,7 @@
         @endif
     @endif
 
+    {{-- Mengarahkan pengguna kembali ke halaman daftar pengajuan melalui tombol Kembali. --}}
     <div class="flex items-center justify-end mt-6 pt-6 border-t border-outline-variant/20">
         <a href="{{ route('izin.index') }}" class="border border-outline-variant text-secondary font-semibold px-6 py-2.5 rounded-lg hover:bg-surface-container-low transition-all">Kembali</a>
     </div>

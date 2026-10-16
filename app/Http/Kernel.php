@@ -4,33 +4,25 @@ namespace App\Http;
 
 use Illuminate\Foundation\Http\Kernel as HttpKernel;
 
+// Digunakan untuk mengatur middleware HTTP aplikasi, meliputi middleware global, grup middleware web dan api, serta alias middleware untuk rute.
 class Kernel extends HttpKernel
 {
-    /**
-     * The application's global HTTP middleware stack.
-     *
-     * @var array<int, class-string|string>
-     */
+    // Menentukan middleware global yang dijalankan pada setiap permintaan ke aplikasi.
     protected $middleware = [
+        // Memuat middleware proxy, CORS, mode pemeliharaan, batas ukuran POST, pembersihan input, serta middleware khusus aplikasi untuk membersihkan parameter query dan menambahkan header keamanan.
         \App\Http\Middleware\TrustProxies::class,
         \Illuminate\Http\Middleware\HandleCors::class,
         \App\Http\Middleware\PreventRequestsDuringMaintenance::class,
         \Illuminate\Foundation\Http\Middleware\ValidatePostSize::class,
         \App\Http\Middleware\TrimStrings::class,
         \Illuminate\Foundation\Http\Middleware\ConvertEmptyStringsToNull::class,
-        // Membuang parameter query bertipe array pada kunci yang seharusnya tunggal (mis. ?q[]=x) agar tidak menyebabkan error 500.
         \App\Http\Middleware\BersihkanParameterQuery::class,
-        // Menyisipkan header keamanan dasar (nosniff, X-Frame-Options, CSP) pada SEMUA response,
-        // termasuk web dan api - lihat Temuan #17 pada laporan audit keamanan Klik Hadir.
         \App\Http\Middleware\SecureHeaders::class,
     ];
 
-    /**
-     * The application's route middleware groups.
-     *
-     * @var array<string, array<int, class-string|string>>
-     */
+    // Menentukan grup middleware yang dipakai oleh kelompok rute.
     protected $middlewareGroups = [
+        // Menjalankan middleware cookie, sesi, berbagi pesan error, perlindungan CSRF, dan pengikatan model untuk rute web.
         'web' => [
             \App\Http\Middleware\EncryptCookies::class,
             \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
@@ -38,29 +30,18 @@ class Kernel extends HttpKernel
             \Illuminate\View\Middleware\ShareErrorsFromSession::class,
             \App\Http\Middleware\VerifyCsrfToken::class,
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
-            // TandaiAlphaOtomatis TIDAK lagi didaftarkan di sini.
-            // Sebelumnya middleware ini berjalan di SEMUA request web,
-            // termasuk halaman publik yang belum butuh login sama sekali
-            // (mis. GET /login) - setiap pengunjung/bot yang membuka
-            // halaman itu berpotensi memicu query ke seluruh karyawan aktif
-            // (di-throttle 15 menit, tapi tetap beban yang tidak perlu di
-            // endpoint yang seharusnya ringan). Sekarang didaftarkan hanya
-            // pada grup rute yang sudah mensyaratkan sesi aktif - lihat
-            // routes/web.php (Route::middleware(['auth.session', ...])).
         ],
 
+        // Menjalankan pembatasan jumlah permintaan dan pengikatan model untuk rute api.
         'api' => [
             \Illuminate\Routing\Middleware\ThrottleRequests::class . ':api',
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
         ],
     ];
 
-    /**
-     * The application's middleware aliases.
-     *
-     * @var array<string, class-string|string>
-     */
+    // Menentukan alias middleware yang dapat dipanggil dengan nama singkat pada rute.
     protected $middlewareAliases = [
+        // Menyediakan alias middleware bawaan Laravel untuk autentikasi, cache, otorisasi, tamu, konfirmasi password, tanda tangan, pembatasan permintaan, dan verifikasi email.
         'auth' => \App\Http\Middleware\Authenticate::class,
         'auth.basic' => \Illuminate\Auth\Middleware\AuthenticateWithBasicAuth::class,
         'cache.headers' => \Illuminate\Http\Middleware\SetCacheHeaders::class,
@@ -71,7 +52,7 @@ class Kernel extends HttpKernel
         'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
 
-        // Presensi Resto custom middleware
+        // Menyediakan alias middleware khusus aplikasi: auth.session untuk memastikan sesi login valid dan role untuk membatasi akses berdasarkan role pengguna.
         'auth.session' => \App\Http\Middleware\EnsureAuthenticated::class,
         'role' => \App\Http\Middleware\EnsureRole::class,
     ];

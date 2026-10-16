@@ -1,18 +1,18 @@
-{{-- Menampilkan halaman detail rekap presensi dan lembur per karyawan. --}}
+{{-- Menampilkan halaman rekap detail satu karyawan untuk admin, meliputi rekap presensi bulanan, riwayat presensi, dan rekap lembur berdasarkan jenis rekap, bulan, dan tahun yang dipilih. --}}
 @extends('layouts.app')
 @section('title', 'Detail Rekap Presensi')
 
 @section('content')
+{{-- Menampilkan judul halaman beserta nama dan jabatan karyawan serta navigasi breadcrumb. --}}
 <x-page-header title="Detail Rekap Presensi" subtitle="{{ $karyawan->user->nama ?? 'Karyawan Dihapus' }} - {{ $karyawan->jabatan->nama_jabatan ?? '-' }}"
     :breadcrumb="[['label' => 'Laporan'], ['label' => 'Rekap Presensi', 'url' => route('laporan.rekap')], ['label' => 'Detail']]">
     <x-slot:action>
-        {{-- Menampilkan tombol/aksi untuk ekspor data detail rekap ke Excel (satu sheet untuk satu jenis rekap, multi-sheet untuk jenis rekap "Semua Rekap") atau cetak ke PDF. --}}
         <div class="flex gap-2">
+            {{-- Mengarahkan pengguna ke unduhan file Excel rekap detail melalui tombol Export Excel, sesuai jenis rekap, tahun, dan bulan terpilih. --}}
             <a href="{{ route('laporan.rekap.detail.export', ['karyawan' => $karyawan->id_karyawan, 'jenis_rekap' => $jenisRekap, 'tahun' => $tahun ?? 'semua', 'bulan' => $bulan ?? 'semua']) }}" class="bg-surface-container-low border border-outline-variant font-semibold px-4 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
                 <span class="material-symbols-outlined text-lg">download</span> Export Excel
             </a>
-            {{-- Tombol Cetak/PDF memuat halaman cetak ke dalam iframe tersembunyi lalu langsung memicu dialog Print
-                 bawaan browser, sehingga pengguna tetap berada di halaman ini (tidak pindah ke tab/halaman baru). --}}
+            {{-- Menampilkan tombol/aksi untuk mencetak rekap detail sebagai PDF dengan membawa filter dan pengurutan yang sedang dipakai. --}}
             <button type="button" onclick="cetakPdfRekapDetail('{{ route('laporan.rekap.detail.print', ['karyawan' => $karyawan->id_karyawan, 'jenis_rekap' => $jenisRekap, 'tahun' => $tahun ?? 'semua', 'bulan' => $bulan ?? 'semua', 'sort_riwayat' => request('sort_riwayat'), 'dir_riwayat' => request('dir_riwayat'), 'sort_lembur' => request('sort_lembur'), 'dir_lembur' => request('dir_lembur')]) }}')"
                 class="bg-primary-container text-on-primary-container font-semibold px-4 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
                 <span class="material-symbols-outlined text-lg">print</span> Cetak / PDF
@@ -21,9 +21,11 @@
     </x-slot:action>
 </x-page-header>
 
-{{-- Iframe tersembunyi yang menampung halaman cetak agar dialog Print browser dapat dipicu langsung tanpa berpindah halaman. --}}
+{{-- Menyediakan bingkai tersembunyi yang memuat halaman cetak rekap detail untuk proses cetak PDF tanpa berpindah halaman. --}}
 <iframe id="cetak-pdf-frame" style="position: fixed; width: 0; height: 0; border: 0; visibility: hidden;" aria-hidden="true"></iframe>
+{{-- Menyediakan skrip untuk memuat halaman cetak ke bingkai tersembunyi lalu memicu dialog cetak setelah bingkai selesai dimuat. --}}
 <script>
+    // Digunakan untuk memuat halaman cetak ke bingkai tersembunyi lalu memicu dialog cetak setelah bingkai selesai dimuat.
     function cetakPdfRekapDetail(url) {
         const frame = document.getElementById('cetak-pdf-frame');
         frame.onload = function () {
@@ -34,10 +36,12 @@
     }
 </script>
 
-{{-- Menyediakan filter berdasarkan jenis rekap, bulan, dan tahun. --}}
+{{-- Menampilkan wadah filter rekap detail. --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-5">
+    {{-- Menyediakan filter berdasarkan jenis rekap, bulan, dan tahun, beserta tombol Tampilkan untuk menerapkannya. --}}
     <form method="GET" class="grid grid-cols-1 md:grid-cols-4 gap-3 md:items-end">
         <div>
+            {{-- Menyediakan filter berdasarkan jenis rekap (semua, presensi bulanan, riwayat presensi, atau lembur). --}}
             <label class="block text-body-md font-semibold mb-1.5">Jenis Rekap</label>
             <select name="jenis_rekap" class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus">
                 <option value="semua" @selected($jenisRekap === 'semua')>Semua Rekap</option>
@@ -46,6 +50,7 @@
                 <option value="lembur" @selected($jenisRekap === 'lembur')>Lembur</option>
             </select>
         </div>
+        {{-- Menyediakan filter berdasarkan bulan dengan pencarian, dengan pilihan Semua Bulan. --}}
         <div>
             <label class="block text-body-md font-semibold mb-1.5">Bulan</label>
             <x-searchable-select
@@ -55,6 +60,7 @@
                 placeholder="Semua Bulan"
                 search-placeholder="Cari bulan..." />
         </div>
+        {{-- Menyediakan filter berdasarkan tahun yang memiliki data presensi dengan pencarian, dengan pilihan Semua Tahun. --}}
         <div>
             <label class="block text-body-md font-semibold mb-1.5">Tahun</label>
             <x-searchable-select
@@ -64,6 +70,7 @@
                 placeholder="Semua Tahun"
                 search-placeholder="Cari tahun..." />
         </div>
+        {{-- Menampilkan tombol/aksi untuk menerapkan filter rekap. --}}
         <div>
             <button type="submit" class="w-full bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center justify-center gap-2">
                 <span class="material-symbols-outlined text-lg">search</span> Tampilkan
@@ -72,15 +79,16 @@
     </form>
 </div>
 
-{{-- Menampilkan tampilan khusus berdasarkan kondisi jenis rekap yang mencakup Presensi Bulanan. --}}
+{{-- Membatasi tampilan rekap presensi bulanan hanya ketika jenis rekap Presensi Bulanan atau Semua dipilih. --}}
 @if(in_array($jenisRekap, ['presensi', 'semua'], true))
+{{-- Menampilkan kartu rekap presensi bulanan beserta keterangan periode. --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm overflow-hidden">
     <div class="p-5 border-b border-outline-variant/20">
         <h2 class="text-lg font-bold text-on-surface">Rekap Presensi Bulanan</h2>
         <p class="text-body-md text-on-surface-variant mt-0.5">Menampilkan {{ $namaPeriode }}</p>
     </div>
 
-    {{-- Menampilkan daftar rekap presensi harian dalam bentuk tabel. --}}
+    {{-- Menampilkan rekap presensi bulanan dalam bentuk tabel kalender: satu baris per bulan dan satu kolom per tanggal (1-31). --}}
     <div class="overflow-x-auto">
         <table class="w-full text-center border-collapse text-caption">
             <thead>
@@ -92,22 +100,24 @@
                 </tr>
             </thead>
             <tbody class="divide-y divide-outline-variant/20">
+                {{-- Menampilkan setiap bulan sebagai satu baris berisi kode presensi pada setiap tanggal, atau tampilan kosong ketika tidak ada data. --}}
                 @forelse($bulanData as $blok)
                     <tr>
                         <td class="py-2 px-3 text-left font-medium sticky left-0 bg-surface-container-lowest whitespace-nowrap">{{ $blok['label'] }}</td>
+                        {{-- Menampilkan kode presensi setiap tanggal beserta keterangan tooltip apabila tersedia. --}}
                         @foreach($blok['hari'] as $h)
                             <td class="{{ $h['kelas'] }} py-2 px-1 font-semibold" @if(!empty($h['tooltip'])) title="{{ $h['tooltip'] }}" @endif>{{ $h['kode'] }}</td>
                         @endforeach
                     </tr>
-                {{-- Menampilkan tampilan khusus ketika data presensi bulanan tidak tersedia. --}}
                 @empty
+                    {{-- Menampilkan tampilan khusus ketika tidak ada data presensi bulanan. --}}
                     <tr><td colspan="32"><x-empty-state icon="calendar_month" title="Tidak ada data" /></td></tr>
                 @endforelse
             </tbody>
         </table>
     </div>
 
-    {{-- Menampilkan keterangan kode status presensi yang digunakan pada tabel. --}}
+    {{-- Menampilkan legenda keterangan kode presensi beserta warnanya. --}}
     <div class="px-5 py-4 border-t border-outline-variant/20">
         <p class="text-caption text-on-surface-variant mb-2">Keterangan:</p>
         <div class="flex flex-wrap gap-2">
@@ -124,19 +134,17 @@
 </div>
 @endif
 
-{{-- Menampilkan tampilan khusus berdasarkan kondisi jenis rekap yang mencakup Riwayat Presensi. --}}
+{{-- Membatasi tampilan riwayat presensi hanya ketika jenis rekap Riwayat Presensi atau Semua dipilih. --}}
 @if(in_array($jenisRekap, ['riwayat', 'semua'], true))
+{{-- Menampilkan kartu riwayat presensi beserta keterangan periode. --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm overflow-hidden">
     <div class="p-5 border-b border-outline-variant/20">
         <h2 class="text-lg font-bold text-on-surface">Riwayat Presensi</h2>
         <p class="text-body-md text-on-surface-variant mt-0.5">Menampilkan {{ $namaPeriode }}</p>
     </div>
 
-    {{-- Menampilkan daftar riwayat presensi harian karyawan beserta bukti foto, sumber foto, dan lokasi tercatat masuk/pulang. --}}
+    {{-- Menampilkan riwayat presensi dalam bentuk tabel dengan kolom yang dapat diurutkan berdasarkan tanggal, shift, dan status. --}}
     <div class="overflow-x-auto">
-        {{-- Susunan kolom: NO | TANGGAL | SHIFT | JENIS | JAM | FOTO | SUMBER FOTO | LOKASI | STATUS | KETERANGAN.
-             Setiap tanggal tampil dua baris (Masuk dan Pulang); kolom No, Tanggal, Shift, Status, dan Keterangan digabung (rowspan=2).
-             Format tanggal sama dengan tabel Rekap Lembur (d M Y). Peringatan "Mirip Foto Lama" (pHash) ditampilkan di kolom Verifikasi Foto. --}}
         <table class="w-full text-left border-collapse border border-outline-variant/40">
             <thead>
                 <tr class="bg-surface-container-low/50">
@@ -153,11 +161,12 @@
                 </tr>
             </thead>
             <tbody>
+                {{-- Menampilkan setiap data riwayat sebagai baris tabel, atau tampilan kosong ketika tidak ada riwayat. --}}
                 @forelse($riwayatData as $row)
+                    {{-- Mengambil data presensi dari baris riwayat yang sedang ditampilkan. --}}
                     @php $p = $row['presensi']; @endphp
-                    {{-- Menampilkan satu baris "Pengajuan" (Izin/Sakit/Cuti sehari penuh) berisi bukti foto dan alasan pengajuan,
-                         atau dua baris (Presensi Masuk lalu Presensi Pulang) untuk presensi biasa. --}}
                     @if($row['tipe'] === 'pengajuan')
+                        {{-- Menampilkan baris pengajuan (izin, sakit, atau cuti) beserta nomor, tanggal, shift, bukti, status, dan keterangan. --}}
                         <tr>
                             <td class="py-3 px-3 border border-outline-variant/40 text-center text-on-surface-variant">{{ $riwayatData->firstItem() + $loop->index }}</td>
                             <td class="py-3 px-3 border border-outline-variant/40 text-center whitespace-nowrap">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
@@ -169,10 +178,8 @@
                             </td>
                             <td class="py-3 px-3 border border-outline-variant/40 text-center font-semibold">Pengajuan {{ $row['jenis_pengajuan'] }}</td>
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">-</td>
-                            {{-- Menampilkan gambar bukti pengajuan (maksimal 3) atau keterangan bila tidak ada bukti. Cara melihatnya sama seperti
-                                 foto presensi: klik gambar untuk membuka pratinjau ukuran penuh pada modal di halaman yang sama (tidak berpindah
-                                 halaman); tutup lewat tombol x, klik area gelap, atau tombol Esc. --}}
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">
+                                {{-- Menampilkan daftar bukti pengajuan berupa gambar kecil atau nama file dengan modal pratinjau ukuran penuh, atau pesan ketika tidak ada bukti. --}}
                                 @if(count($row['bukti']) > 0)
                                     <div class="flex flex-wrap justify-center gap-1.5">
                                         @foreach($row['bukti'] as $bi => $bukti)
@@ -184,6 +191,7 @@
                                                         <span class="inline-flex items-center gap-1 text-caption font-semibold text-primary hover:underline"><span class="material-symbols-outlined text-lg">description</span>{{ $bukti['nama'] }}</span>
                                                     @endif
                                                 </button>
+                                                {{-- Menampilkan modal untuk pratinjau bukti pengajuan ukuran penuh; ditutup lewat tombol x, klik area gelap, atau tombol Escape. --}}
                                                 <div x-show="previewFoto" x-cloak @keydown.escape.window="previewFoto = false" @click.self="previewFoto = false"
                                                     class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
                                                     <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative text-left">
@@ -194,7 +202,6 @@
                                                                 <span class="material-symbols-outlined">close</span>
                                                             </button>
                                                         </div>
-                                                        {{-- Memuat gambar hanya saat modal dibuka agar halaman tidak memuat ulang semua bukti sekaligus. --}}
                                                         <template x-if="previewFoto">
                                                             @if($bukti['gambar'])
                                                                 <img src="{{ route('izin.bukti', [$row['izin'], $bi]) }}" alt="{{ $bukti['nama'] }}" class="w-full h-auto rounded-xl">
@@ -219,8 +226,10 @@
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">{{ $row['keterangan'] ?: '-' }}</td>
                         </tr>
                     @else
+                    {{-- Menampilkan baris presensi masuk dan presensi pulang untuk setiap tanggal yang memiliki data presensi. --}}
                     @foreach(['masuk', 'pulang'] as $jenis)
                         @php
+                            // Menentukan data foto, sumber foto, status kemiripan foto, koordinat lokasi, dan jam presensi untuk sisi masuk atau pulang.
                             $adaFoto = (bool) $p->{'foto_' . $jenis};
                             $sumberFoto = $p->{'sumber_foto_' . $jenis};
                             $miripFoto = (bool) $p->{'foto_' . $jenis . '_mirip_sebelumnya'};
@@ -229,9 +238,10 @@
                             $jam = $row['jam_' . $jenis];
                             $judulFoto = $jenis === 'masuk' ? 'Foto Presensi Masuk' : 'Foto Presensi Pulang';
                         @endphp
+                        {{-- Menampilkan satu baris untuk sisi presensi (masuk atau pulang) beserta jam, foto, verifikasi foto, dan lokasi. --}}
                         <tr>
-                            {{-- Menampilkan No, Tanggal (d M Y), dan Shift (nama + jam shift) hanya pada baris pertama dengan rowspan=2. --}}
                             @if($loop->first)
+                                {{-- Menampilkan nomor, tanggal, dan shift pada baris pertama dengan rowspan agar berlaku untuk presensi masuk dan pulang. --}}
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center text-on-surface-variant">{{ $riwayatData->firstItem() + $loop->parent->index }}</td>
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center whitespace-nowrap">{{ $row['tanggal']->translatedFormat('d M Y') }}</td>
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">
@@ -241,13 +251,12 @@
                                     @endif
                                 </td>
                             @endif
-                            {{-- Menampilkan jenis presensi (Masuk/Pulang). --}}
                             <td class="py-3 px-3 border border-outline-variant/40 text-center font-semibold">Presensi {{ ucfirst($jenis) }}</td>
-                            {{-- Menampilkan jam presensi tercatat pada kolom tersendiri. --}}
                             <td class="py-3 px-3 border border-outline-variant/40 text-center whitespace-nowrap">{{ $jam?->format('H:i') ?? '-' }}</td>
-                            {{-- Menampilkan foto presensi beserta pratinjau ukuran penuh. --}}
+                            {{-- Menampilkan foto presensi berupa gambar kecil dengan modal pratinjau ukuran penuh, atau tanda strip ketika tidak ada foto. --}}
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">
                                 @if($adaFoto)
+                                    {{-- Menampilkan modal untuk pratinjau foto presensi ukuran penuh; ditutup lewat tombol x, klik area gelap, atau tombol Escape. --}}
                                     <div x-data="{ previewFoto: false }" class="flex justify-center">
                                         <button type="button" @click="previewFoto = true" title="Lihat foto ukuran penuh" class="block">
                                             <img src="{{ route('presensi.foto', [$p, $jenis]) }}" alt="{{ $judulFoto }}" class="w-14 h-14 object-cover rounded-lg border border-outline-variant/30 hover:opacity-90 transition-opacity">
@@ -270,7 +279,7 @@
                                     <span class="text-on-surface-variant">-</span>
                                 @endif
                             </td>
-                            {{-- Menampilkan sumber foto (Kamera/Galeri) beserta peringatan pHash "Mirip Foto Lama" di bawahnya. --}}
+                            {{-- Menampilkan informasi verifikasi foto, meliputi sumber foto (galeri atau kamera), status verifikasi wajah, dan peringatan apabila foto mirip foto lama. --}}
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">
                                 @if($adaFoto)
                                     <div class="flex flex-col items-center gap-1.5">
@@ -285,8 +294,8 @@
                                         @else
                                             <span class="text-on-surface-variant">-</span>
                                         @endif
-                                        {{-- Menampilkan hasil Face Recognition DI BAWAH informasi sumber foto (Kamera/Galeri). --}}
                                         <x-status-wajah :status="$p->{'status_wajah_' . $jenis}" :jarak="$p->{'jarak_wajah_' . $jenis}" />
+                                        {{-- Menampilkan pesan peringatan ketika foto terdeteksi mirip dengan foto presensi sebelumnya, sebagai bahan pemeriksaan manual. --}}
                                         @if($miripFoto)
                                             <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
                                                 <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
@@ -297,7 +306,7 @@
                                     <span class="text-on-surface-variant">-</span>
                                 @endif
                             </td>
-                            {{-- Menampilkan lokasi: peta, lalu Lat dan Long; "-" bila lokasi tidak tercatat. --}}
+                            {{-- Menampilkan lokasi presensi berupa peta Google Maps beserta koordinat lintang dan bujur apabila data lokasi tersedia. --}}
                             <td class="py-3 px-3 border border-outline-variant/40 text-center">
                                 @if($lat && $lng)
                                     <div class="w-36 h-20 mx-auto rounded-lg overflow-hidden border border-outline-variant/30">
@@ -311,8 +320,8 @@
                                     <span class="text-on-surface-variant">-</span>
                                 @endif
                             </td>
-                            {{-- Menampilkan Status final dan Keterangan final presensi (satu untuk dua baris, rowspan=2) hanya pada baris pertama. --}}
                             @if($loop->first)
+                                {{-- Menampilkan status dan keterangan pada baris pertama dengan rowspan agar berlaku untuk presensi masuk dan pulang. --}}
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">
                                     <span class="inline-flex items-center px-2.5 py-1 rounded-full text-caption font-semibold {{ $row['status_kelas'] }}">{{ $row['status_label'] }}</span>
                                 </td>
@@ -321,28 +330,29 @@
                         </tr>
                     @endforeach
                     @endif
-                {{-- Menampilkan tampilan khusus ketika data riwayat presensi tidak tersedia. --}}
                 @empty
+                    {{-- Menampilkan tampilan khusus ketika tidak ada riwayat presensi. --}}
                     <tr><td colspan="10"><x-empty-state icon="event_busy" title="Tidak ada riwayat presensi" /></td></tr>
                 @endforelse
             </tbody>
         </table>
     </div>
 
-    {{-- Menampilkan navigasi halaman untuk tabel Riwayat Presensi (5 data per halaman). --}}
+    {{-- Menampilkan navigasi halaman untuk riwayat presensi. --}}
     <x-pagination :paginator="$riwayatData" item-label="riwayat" />
 </div>
 @endif
 
-{{-- Menampilkan tampilan khusus berdasarkan kondisi jenis rekap yang mencakup Lembur. --}}
+{{-- Membatasi tampilan rekap lembur hanya ketika jenis rekap Lembur atau Semua dipilih. --}}
 @if(in_array($jenisRekap, ['lembur', 'semua'], true))
+{{-- Menampilkan kartu rekap lembur beserta keterangan periode. --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm overflow-hidden">
     <div class="p-5 border-b border-outline-variant/20">
         <h2 class="text-lg font-bold text-on-surface">Rekap Lembur</h2>
         <p class="text-body-md text-on-surface-variant mt-0.5">Menampilkan {{ $namaPeriode }}</p>
     </div>
 
-    {{-- Menampilkan daftar rekap lembur karyawan dalam bentuk tabel. --}}
+    {{-- Menampilkan rekap lembur dalam bentuk tabel dengan kolom yang dapat diurutkan berdasarkan tanggal, shift, jam, dan durasi lembur. --}}
     <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
             <thead>
@@ -359,6 +369,7 @@
                 </tr>
             </thead>
             <tbody class="divide-y divide-outline-variant/20">
+                {{-- Menampilkan setiap lembur sebagai baris tabel beserta jam masuk, jam pulang, rentang lembur, total lembur, dan alasan, atau tampilan kosong ketika tidak ada data. --}}
                 @forelse($lemburData as $row)
                     <tr class="hover:bg-surface-container-low/30">
                         <td class="py-3 px-4 text-on-surface-variant">{{ $lemburData->firstItem() + $loop->index }}</td>
@@ -371,20 +382,20 @@
                         <td class="py-3 px-4 font-semibold text-primary">{{ $row['total_jam_lembur'] ?? '-' }}</td>
                         <td class="py-3 px-4">{{ $row['alasan_lembur'] ?: '-' }}</td>
                     </tr>
-                {{-- Menampilkan tampilan khusus ketika data lembur tidak tersedia. --}}
                 @empty
+                    {{-- Menampilkan tampilan khusus ketika tidak ada data lembur. --}}
                     <tr><td colspan="9"><x-empty-state icon="schedule" title="Tidak ada data lembur" /></td></tr>
                 @endforelse
             </tbody>
         </table>
     </div>
 
-    {{-- Menampilkan navigasi halaman untuk tabel Rekap Lembur (5 data per halaman). --}}
+    {{-- Menampilkan navigasi halaman untuk rekap lembur. --}}
     <x-pagination :paginator="$lemburData" item-label="lembur" />
 </div>
 @endif
 
-{{-- Mengarahkan pengguna kembali ke halaman rekap presensi. --}}
+{{-- Mengarahkan pengguna kembali ke halaman rekap presensi melalui tombol Kembali, dengan bulan dan tahun yang sedang dipilih. --}}
 <div class="flex justify-end mt-4">
     <a href="{{ route('laporan.rekap', array_filter(['bulan' => $bulan, 'tahun' => $tahun])) }}" class="border border-outline-variant text-secondary font-semibold px-6 py-2.5 rounded-lg hover:bg-surface-container-low transition-all flex items-center gap-2">
         Kembali

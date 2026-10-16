@@ -1,11 +1,15 @@
-// Konfigurasi build Tailwind CSS (mengganti Tailwind Play CDN agar halaman tidak bergantung internet dan tidak mengompilasi CSS di browser).
-// Tema (warna, radius, spacing, tipografi) dipindahkan APA ADANYA dari public/assets/js/tailwind-config.js.
-// Build: "npm install" lalu "npm run build:css" -> menghasilkan public/assets/css/tailwind.css. Jalankan ulang setiap kali class Tailwind baru
-// dipakai pada view/JS/PHP (class pada string PHP di app/ ikut dipindai karena dipakai untuk badge/status).
+// Digunakan untuk mengatur build Tailwind CSS lokal sehingga halaman tidak bergantung pada Tailwind Play CDN dan CSS tidak dikompilasi di browser.
+// Menyimpan tema (warna, radius, spacing, dan tipografi) yang dipindahkan apa adanya dari public/assets/js/tailwind-config.js.
+// Menghasilkan public/assets/css/tailwind.css melalui perintah npm install lalu npm run build:css, dan dijalankan ulang setiap kali class Tailwind baru dipakai pada view, JS, atau PHP.
+// Memindai juga class pada string PHP di folder app karena dipakai untuk badge dan status.
+
+// Menentukan konfigurasi tema Tailwind yang dipisahkan agar dapat digabungkan pada ekspor di bagian bawah.
 const konfigurasi = {
+    // Mengaktifkan mode gelap berbasis class (dark) sehingga tampilan gelap dikendalikan lewat class pada elemen.
     darkMode: "class",
     theme: {
         extend: {
+            // Menentukan palet warna (surface, primary, secondary, tertiary, error, success, dan warning) beserta variannya yang dipakai pada antarmuka.
             colors: {
                 "on-surface": "#1a1c1e", "on-tertiary-container": "#251431", "primary-fixed": "#d8e6ff",
                 "secondary": "#535f70", "secondary-fixed-dim": "#bbc7db", "tertiary-container": "#f2daff",
@@ -24,12 +28,16 @@ const konfigurasi = {
                 "primary": "#0961d9", "error-container": "#ffdad6", "surface-bright": "#fbfaff", "surface-tint": "#0961d9",
                 "success": "#2e7d32", "success-container": "#e8f5e9", "warning": "#b26a00", "warning-container": "#fff3e0"
             },
+            // Menentukan ukuran sudut membulat (bawaan, lg, xl, dan full).
             borderRadius: { DEFAULT: "0.25rem", lg: "0.5rem", xl: "0.75rem", full: "9999px" },
+            // Menentukan ukuran jarak khusus: padding kontainer, lebar sidebar (normal dan diciutkan), gutter, satuan dasar, dan jarak antar card.
             spacing: { container_padding: "24px", sidebar_width: "260px", sidebar_width_collapsed: "80px", gutter: "16px", base_unit: "8px", card_gap: "20px" },
+            // Menentukan font Inter untuk setiap gaya teks (body, label, display, headline, dan caption).
             fontFamily: {
                 "body-md": ["Inter"], "body-lg": ["Inter"], "label-md": ["Inter"],
                 "display-lg": ["Inter"], "headline-sm": ["Inter"], "headline-md": ["Inter"], "caption": ["Inter"]
             },
+            // Menentukan ukuran, tinggi baris, spasi huruf, dan ketebalan untuk setiap gaya teks.
             fontSize: {
                 "body-md": ["14px", { lineHeight: "20px", fontWeight: "400" }],
                 "body-lg": ["16px", { lineHeight: "24px", fontWeight: "400" }],
@@ -43,8 +51,10 @@ const konfigurasi = {
     }
 };
 
+// Mengekspor konfigurasi Tailwind dengan menggabungkan tema, daftar file yang dipindai, dan plugin.
 module.exports = {
     ...konfigurasi,
+    // Menentukan file yang dipindai Tailwind untuk menemukan class yang dipakai: view Blade, file PHP pada folder app, dan skrip JavaScript publik.
     content: [
         './resources/views/**/*.blade.php',
         './app/**/*.php',
@@ -54,5 +64,6 @@ module.exports = {
         './public/assets/js/sidebar.js',
         './public/assets/js/ui.js',
     ],
+    // Mengaktifkan plugin @tailwindcss/forms untuk gaya dasar form dan @tailwindcss/container-queries untuk container query.
     plugins: [require('@tailwindcss/forms'), require('@tailwindcss/container-queries')],
 };

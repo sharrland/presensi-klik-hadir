@@ -1,96 +1,66 @@
-/**
- * Presensi Resto application stylesheet.
- * Extracted from the layout so presentation rules live outside the .blade.php files.
- */
+/* Digunakan untuk menyediakan gaya (stylesheet) dasar aplikasi presensi yang dipisahkan dari file Blade, meliputi font dasar, fokus input, penyembunyian elemen Alpine.js, pengaturan peta lokasi, tinggi sidebar, dan gaya cetak. */
 
+/* Menentukan font Inter sebagai font dasar seluruh halaman. */
 body {
     font-family: 'Inter', sans-serif;
 }
 
+/* Menampilkan garis fokus berwarna biru utama (#0961d9) pada input yang sedang aktif sebagai pengganti outline bawaan browser. */
 .form-input-focus:focus {
     outline: none;
     box-shadow: 0 0 0 2px #0961d9;
     border-color: #0961d9;
 }
 
+/* Menyembunyikan elemen Alpine.js (x-cloak) sampai Alpine selesai dimuat agar tampilan tidak berkedip. */
 [x-cloak] {
     display: none !important;
 }
 
-/**
- * Confines the Leaflet street map (Setting Presensi > Tentukan Lokasi) to its
- * own stacking context. Leaflet's internal panes/controls use z-index values
- * up to ~1000, which is higher than the fixed app bar (header, z-30). Without
- * this, once the page is scrolled the map's zoom controls/attribution can
- * render on top of the app bar on desktop, or on top of the mobile navbar
- * drawer trigger, because those Leaflet elements aren't nested inside any
- * ancestor that creates its own stacking context.
- *
- * `isolation: isolate` (with a position + z-index fallback for older
- * browsers) creates that missing stacking context on the map wrapper itself,
- * so Leaflet's z-index values are only ever compared against each other
- * inside the map - never against the app bar or sidebar/navbar outside it.
- */
+/* Membatasi peta lokasi Leaflet (Setting Presensi) pada stacking context sendiri agar kontrol zoom dan atribusi peta tidak tampil di atas header atau navbar saat halaman digulir. */
+/* Properti isolation: isolate dilengkapi position dan z-index sebagai cadangan untuk browser lama. */
 #peta-lokasi {
     position: relative;
     isolation: isolate;
     z-index: 0;
 }
 
+/* Memastikan kontainer Leaflet tetap berposisi relatif agar konteks penumpukan peta tetap berlaku. */
 #peta-lokasi.leaflet-container {
     position: relative;
 }
 
-/**
- * Mobile-safe full-viewport height for the sidebar drawer (<aside>).
- *
- * The drawer previously used Tailwind's `h-screen` (`height: 100vh`). On
- * mobile browsers, 100vh is measured against the "largest" viewport, i.e.
- * as if the address bar / URL bar were already hidden. When the drawer is
- * opened while that browser chrome is still visible, the drawer's real
- * height ends up taller than what's actually visible on screen. Because
- * the drawer is `position: fixed` (never scrolls as a whole - only its
- * inner <nav> does), the part of it that falls below the visible area
- * (the Profile/Logout footer at the very bottom) becomes unreachable:
- * there's nothing to scroll to bring it back into view.
- *
- * `100dvh` (dynamic viewport height) instead tracks the *actual* visible
- * viewport and updates live as the browser chrome shows/hides, so the
- * drawer always exactly matches the visible screen. The `100vh` line is
- * kept first as a fallback for older browsers that don't understand
- * `dvh` - unsupported values are ignored, so those browsers simply keep
- * using the `100vh` result.
- */
+/* Menentukan tinggi sidebar (drawer) sesuai tinggi layar yang terlihat: 100vh sebagai cadangan browser lama, lalu 100dvh agar mengikuti perubahan address bar pada browser mobile sehingga bagian bawah sidebar (Profile dan Logout) tetap terjangkau. */
 .h-app-sidebar {
     height: 100vh;
     height: 100dvh;
 }
 
-/**
- * Print styles - used by the "Print PDF" buttons on Laporan pages.
- * Elements marked .no-print (search/filter bars, buttons, pagination, sidebar,
- * topbar) are hidden; the browser's own "Save as PDF" print destination is
- * used to produce the PDF, so no server-side PDF library is required.
- */
+/* Menentukan gaya cetak untuk tombol Print PDF pada halaman Laporan; PDF dibuat melalui fitur cetak browser sehingga tidak memerlukan pustaka PDF di server. */
 @media print {
+    /* Menyembunyikan sidebar, header, dan elemen berkelas no-print (pencarian, filter, tombol, dan navigasi halaman) saat dicetak. */
     aside,
     main > header,
     .no-print {
         display: none !important;
     }
 
+    /* Menghilangkan margin kiri area utama karena sidebar disembunyikan saat dicetak. */
     main {
         margin-left: 0 !important;
     }
 
+    /* Memastikan latar halaman cetak berwarna putih. */
     body {
         background: #fff !important;
     }
 
+    /* Memperkecil ukuran teks tabel agar muat pada halaman cetak. */
     table {
         font-size: 11px;
     }
 
+    /* Menghilangkan garis bawah dan warna tautan agar tampil seperti teks biasa saat dicetak. */
     a {
         text-decoration: none !important;
         color: inherit !important;

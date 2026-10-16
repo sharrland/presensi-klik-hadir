@@ -1,18 +1,17 @@
-/*
- * Face Recognition di sisi browser (tanpa server tambahan). Memuat pustaka face-api + model HANYA saat dibutuhkan
- * (halaman presensi karyawan dan form foto karyawan), mengekstrak "sidik wajah" (vektor 128 angka) dari sebuah foto,
- * lalu mengirimnya ke server. Server yang membandingkan dan memutuskan status (App\Support\FaceRecognition).
- * Berkas pustaka & model ada di public/assets/vendor/face-api/ (disajikan lokal, bukan dari CDN).
- */
+// Digunakan untuk menjalankan Face Recognition di sisi browser tanpa server tambahan: memuat pustaka face-api beserta model hanya saat dibutuhkan (halaman presensi karyawan dan form foto karyawan),
+// mengekstrak "sidik wajah" (vektor 128 angka) dari sebuah foto, lalu mengirimnya ke server; server yang membandingkan dan memutuskan statusnya (App\Support\FaceRecognition).
+// Berkas pustaka dan model berada di public/assets/vendor/face-api/ (disajikan lokal, bukan dari CDN).
 (function () {
-    // Menentukan folder pustaka dari lokasi berkas ini, sehingga tetap benar walau aplikasi berada di sub-folder (mis. /klikhadir/public).
+    // Menentukan folder pustaka dari lokasi berkas ini agar tetap benar walaupun aplikasi berada di sub-folder (misalnya /klikhadir/public).
     const sumberSkrip = document.currentScript ? document.currentScript.src : '';
     const BASE = sumberSkrip.replace(/\/js\/face-verifier\.js.*$/, '/vendor/face-api/');
+    // Menentukan batas waktu maksimal (40 detik) untuk proses pemeriksaan wajah.
     const BATAS_WAKTU_MS = 40000;
 
+    // Menyimpan Promise pemuatan model agar pustaka dan model hanya dimuat sekali per halaman.
     let janjiModel = null;
 
-    // Memuat satu berkas skrip secara dinamis dan menunggu sampai selesai.
+    // Memuat satu berkas skrip secara dinamis dan menunggu sampai selesai dimuat.
     function muatSkrip(src) {
         return new Promise((selesai, gagal) => {
             const el = document.createElement('script');
@@ -29,7 +28,8 @@
             janjiModel = (async () => {
                 if (!window.faceapi) await muatSkrip(BASE + 'face-api.js');
                 const fa = window.faceapi;
-                try { await fa.tf.setBackend('webgl'); } catch (e) { /* lanjut dengan backend bawaan (cpu) */ }
+                // Mencoba memakai backend webgl; bila gagal, proses dilanjutkan dengan backend bawaan (cpu).
+                try { await fa.tf.setBackend('webgl'); } catch (e) {}
                 await fa.tf.ready();
                 await Promise.all([
                     fa.nets.tinyFaceDetector.loadFromUri(BASE + 'model'),
@@ -38,12 +38,13 @@
                 ]);
                 return fa;
             })();
+            // Menangani kondisi ketika pemuatan gagal dengan mengosongkan janjiModel agar pemuatan dapat dicoba ulang.
             janjiModel.catch(() => { janjiModel = null; });
         }
         return janjiModel;
     }
 
-    // Menggambar foto ke canvas dengan sisi terpanjang dibatasi (orientasi EXIF diterapkan otomatis oleh createImageBitmap).
+    // Menggambar foto ke canvas dengan sisi terpanjang dibatasi (orientasi EXIF diterapkan otomatis oleh createImageBitmap), dengan latar putih agar gambar transparan tidak menjadi hitam.
     async function keCanvas(berkas, sisiMaks) {
         const bmp = await createImageBitmap(berkas);
         const skala = Math.min(1, sisiMaks / Math.max(bmp.width, bmp.height));
@@ -58,33 +59,37 @@
         return kanvas;
     }
 
-    // Membatasi waktu proses agar presensi tidak tertahan lama bila perangkat lambat.
+    // Membatasi waktu proses sesuai BATAS_WAKTU_MS agar presensi tidak tertahan lama bila perangkat lambat.
     function denganBatasWaktu(janji) {
         return Promise.race([janji, new Promise((_, tolak) => setTimeout(() => tolak(new Error('waktu habis')), BATAS_WAKTU_MS))]);
     }
 
-    // Mendeteksi wajah pada canvas dan mengembalikan sidik wajah wajah terbesar. Dua percobaan (lebih longgar pada percobaan kedua).
+    // Mendeteksi wajah pada canvas dan mengembalikan sidik wajah dari wajah terbesar; dilakukan dua percobaan dengan pengaturan yang lebih longgar pada percobaan kedua.
     async function deteksi(kanvas, referensi) {
         const fa = await muatModel();
         let hasil = [];
+        // Mencoba deteksi dengan ukuran input dan ambang skor yang berbeda, lalu berhenti begitu ada wajah yang terdeteksi.
         for (const [ukuran, ambang] of [[416, 0.5], [608, 0.35]]) {
             hasil = await fa.detectAllFaces(kanvas, new fa.TinyFaceDetectorOptions({ inputSize: ukuran, scoreThreshold: ambang }))
                 .withFaceLandmarks(true).withFaceDescriptors();
             if (hasil.length) break;
         }
+        // Menangani kondisi ketika tidak ada wajah yang terdeteksi dengan mengembalikan status tidak_terdeteksi.
         if (!hasil.length) return { status: 'tidak_terdeteksi' };
 
+        // Mengurutkan wajah berdasarkan luas area dari yang terbesar.
         const luas = (d) => d.detection.box.width * d.detection.box.height;
         hasil.sort((a, b) => luas(b) - luas(a));
-        // Untuk foto referensi, foto harus berisi satu wajah utama: wajah lain yang ukurannya sebanding dianggap tidak valid.
+        // Menangani kondisi pada foto referensi: foto harus berisi satu wajah utama sehingga wajah lain yang ukurannya sebanding (minimal 35% dari luas wajah terbesar) dianggap tidak valid.
         if (referensi && hasil.length > 1 && luas(hasil[1]) >= luas(hasil[0]) * 0.35) {
             return { status: 'banyak_wajah', jumlah: hasil.length };
         }
         return { status: 'ok', descriptor: Array.from(hasil[0].descriptor), jumlah: hasil.length };
     }
 
+    // Menyediakan objek global FaceVerifier yang dipakai oleh halaman presensi dan form foto karyawan.
     window.FaceVerifier = {
-        // Menghitung sidik wajah dari foto presensi (File/Blob). Tidak pernah melempar error: kegagalan dikembalikan sebagai status.
+        // Menghitung sidik wajah dari foto presensi (File/Blob); tidak pernah melempar error karena kegagalan dikembalikan sebagai status.
         async hitungDescriptor(berkas) {
             try {
                 return await denganBatasWaktu((async () => deteksi(await keCanvas(berkas, 640), false))());
@@ -93,8 +98,7 @@
             }
         },
 
-        // Menyiapkan foto referensi karyawan: dikecilkan (maks 1200px, JPEG) lalu dihitung sidik wajahnya dari hasil kecilan itu
-        // (agar sidik wajah sesuai dengan foto yang benar-benar tersimpan). Mengembalikan { berkas, hasil }.
+        // Menyiapkan foto referensi karyawan: dikecilkan (maksimal 1200 px, JPEG) lalu sidik wajahnya dihitung dari hasil kecilan tersebut agar sesuai dengan foto yang benar-benar tersimpan; mengembalikan { berkas, hasil }.
         async siapkanReferensi(berkas) {
             let kanvas;
             try {
@@ -112,8 +116,7 @@
         },
     };
 
-    // Komponen form "Foto Karyawan" pada Master Data Karyawan (hanya admin). Menampilkan foto saat ini, memilih/mengganti foto
-    // dengan deteksi wajah langsung, dan menghapus foto. Mengisi input tersembunyi face_descriptor dan hapus_foto.
+    // Digunakan untuk mendefinisikan komponen Alpine fotoKaryawanForm pada form "Foto Karyawan" di Master Data Karyawan (khusus admin): menampilkan foto saat ini, memilih/mengganti foto dengan deteksi wajah langsung, dan menghapus foto, serta mengisi input tersembunyi face_descriptor dan hapus_foto.
     document.addEventListener('alpine:init', () => {
         Alpine.data('fotoKaryawanForm', (urlAwal = '') => ({
             urlAwal,
@@ -125,7 +128,7 @@
             pesan: '',
             memproses: false,
 
-            // Menangani pemilihan foto baru: validasi tipe/ukuran, kecilkan, deteksi wajah, lalu pasang ke input file asli.
+            // Menangani pemilihan foto baru: memvalidasi tipe berkas, mengecilkan foto, mendeteksi wajah, lalu memasang hasilnya ke input file asli.
             async pilih(event) {
                 const input = event.target;
                 const file = input.files[0];
@@ -133,39 +136,44 @@
                 this.status = '';
                 this.pesan = '';
 
+                // Memastikan foto berformat JPG atau PNG sebelum diproses.
                 if (!/\.(jpe?g|png)$/i.test(file.name) && !['image/jpeg', 'image/png'].includes(file.type)) {
                     return this.tolak(input, 'Foto hanya boleh berformat JPG atau PNG.');
                 }
 
                 this.memproses = true;
+                // Memberi tahu komponen lain (event foto-memproses) bahwa pemrosesan foto sedang berjalan.
                 window.dispatchEvent(new CustomEvent('foto-memproses', { detail: true }));
                 try {
                     const { berkas, hasil } = await window.FaceVerifier.siapkanReferensi(file);
                     if (hasil.status === 'tidak_terdeteksi') return this.tolak(input, 'Wajah tidak terdeteksi pada foto ini. Gunakan foto wajah menghadap depan dengan cahaya cukup.');
                     if (hasil.status === 'banyak_wajah') return this.tolak(input, 'Terdeteksi lebih dari satu wajah. Gunakan foto yang hanya berisi satu orang.');
 
+                    // Memasang foto hasil pemrosesan ke input file asli agar ikut terkirim bersama form.
                     const dt = new DataTransfer();
                     dt.items.add(berkas);
                     input.files = dt.files;
                     this.hapus = false;
                     this.pratinjau(berkas);
+                    // Menyimpan sidik wajah (dibulatkan hingga enam desimal) sebagai JSON ke field tersembunyi ketika wajah terdeteksi.
                     if (hasil.status === 'ok') {
                         this.descriptor = JSON.stringify(hasil.descriptor.map((x) => Math.round(x * 1e6) / 1e6));
                         this.status = 'ok';
                         this.pesan = 'Wajah terdeteksi. Foto siap disimpan sebagai data referensi.';
                     } else {
-                        // Pustaka tidak dapat dijalankan di browser ini: foto tetap bisa disimpan, tetapi tanpa sidik wajah.
+                        // Menangani kondisi ketika pustaka tidak dapat dijalankan di browser ini: foto tetap dapat disimpan, tetapi tanpa sidik wajah.
                         this.descriptor = '';
                         this.status = 'gagal';
                         this.pesan = 'Pemeriksaan wajah tidak dapat dijalankan di browser ini. Foto tetap disimpan, tetapi Face Recognition belum aktif untuk karyawan ini.';
                     }
+                // Mengakhiri status pemrosesan dan memberi tahu komponen lain bahwa pemrosesan foto sudah selesai.
                 } finally {
                     this.memproses = false;
                     window.dispatchEvent(new CustomEvent('foto-memproses', { detail: false }));
                 }
             },
 
-            // Menolak foto yang tidak memenuhi syarat dan mengosongkan pilihan agar tidak ikut terkirim.
+            // Menolak foto yang tidak memenuhi syarat dengan mengosongkan pilihan agar tidak ikut terkirim.
             tolak(input, pesan) {
                 input.value = '';
                 this.descriptor = '';
@@ -175,7 +183,7 @@
                 window.dispatchEvent(new CustomEvent('foto-memproses', { detail: false }));
             },
 
-            // Menampilkan pratinjau foto yang baru dipilih (data URL, karena CSP tidak mengizinkan blob: untuk gambar).
+            // Menampilkan pratinjau foto yang baru dipilih dalam bentuk data URL, karena CSP tidak mengizinkan blob: untuk gambar.
             pratinjau(berkas) {
                 const pembaca = new FileReader();
                 pembaca.onload = (e) => { this.preview = e.target.result; };

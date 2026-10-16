@@ -1,13 +1,9 @@
-{{-- Menyediakan input form data shift (jam kerja, buffer, toleransi keterlambatan) yang dipakai bersama pada halaman tambah dan edit. --}}
+{{-- Menyediakan input form data shift (nama, jam masuk/pulang, status, buffer awal/akhir, dan toleransi keterlambatan) yang dipakai bersama oleh halaman tambah dan edit. --}}
 @php
     $item = $item ?? null;
 
-    // Menentukan nilai jam default yang lebih rapi untuk shift baru dengan membulatkan
-    // nilai H:i:s / H:i tersimpan ke kelipatan 5 menit terdekat, lalu mengembalikannya
-    // sebagai string 'H:i' (mis. '08:00', bukan '08:03'). Field jamnya sendiri berupa
-    // input teks polos berpola Jam:Menit (BUKAN <input type="time"> atau dropdown
-    // pencarian), supaya format 24 jam WIB selalu tampil apa adanya, tidak tergantung
-    // locale browser/OS pengguna sama sekali.
+    // Menentukan nilai jam yang lebih rapi dengan membulatkan nilai H:i:s/H:i tersimpan ke kelipatan 5 menit terdekat, lalu mengembalikannya sebagai string "H:i" (misalnya "08:00", bukan "08:03").
+    // Field jam berupa input teks berpola Jam:Menit (bukan input type="time" atau dropdown pencarian) agar format 24 jam WIB selalu tampil apa adanya, tidak bergantung pada locale browser/OS pengguna.
     $snapTo5 = function ($time) {
         if (! $time) {
             return null;
@@ -19,12 +15,13 @@
         return $carbon->format('H:i');
     };
 
+    // Menentukan nilai awal Jam Masuk dan Jam Pulang dari old input atau dari data shift yang sedang diedit (dibulatkan ke kelipatan 5 menit).
     $jamMasukAwal = old('jam_masuk', $item ? $snapTo5($item->jam_masuk) : null);
     $jamPulangAwal = old('jam_pulang', $item ? $snapTo5($item->jam_pulang) : null);
 @endphp
 <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
 
-    {{-- Baris 1: Nama Shift, Jam Masuk, dan Jam Pulang. --}}
+    {{-- Menyediakan input baris pertama: Nama Shift (wajib), Jam Masuk (WIB), dan Jam Pulang (WIB) dengan mask otomatis Jam:Menit. --}}
     <div>
         <label class="block text-body-md font-semibold mb-1.5">Nama Shift <span class="text-error">*</span></label>
         <input type="text" name="nama_shift" value="{{ old('nama_shift', $item?->nama_shift) }}" required maxlength="50"
@@ -49,7 +46,7 @@
         @error('jam_pulang')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
     </div>
 
-    {{-- Baris 2: Status Shift, Buffer Awal, dan Buffer Akhir. --}}
+    {{-- Menyediakan input baris kedua: Status Shift (Aktif/Nonaktif), Buffer Awal, dan Buffer Akhir; kedua buffer bersifat opsional (kosong dianggap 0) dengan rentang 0-120 menit. --}}
     <div>
         <label class="block text-body-md font-semibold mb-1.5">Status Shift <span class="text-error">*</span></label>
         <select name="status" required class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus">
@@ -73,7 +70,7 @@
         @error('buffer_akhir')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
     </div>
 
-    {{-- Baris 3: Toleransi Keterlambatan, dan (khusus edit) Jumlah Karyawan. --}}
+    {{-- Menyediakan input baris ketiga: Toleransi Keterlambatan (opsional, 0-60 menit); kosong atau 0 berarti keterlambatan tidak dicek sehingga karyawan yang masuk selama jendela presensi selalu berstatus Hadir. --}}
     <div>
         <label class="block text-body-md font-semibold mb-1.5">Toleransi Keterlambatan (Menit)</label>
         <input type="number" name="toleransi" min="0" max="60" placeholder="Opsional, kosongkan = 0" value="{{ old('toleransi', $item?->toleransi) }}"
@@ -82,7 +79,7 @@
         @error('toleransi')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
     </div>
 
-    {{-- Menampilkan jumlah karyawan pada shift ini sebagai informasi saja, tidak bisa diedit dari form ini. --}}
+    {{-- Menampilkan jumlah karyawan pada shift ini sebagai informasi saja yang tidak dapat diedit dari form ini; hanya tampil pada halaman edit. --}}
     @if($item)
         <div>
             <label class="block text-body-md font-semibold mb-1.5">Jumlah Karyawan</label>

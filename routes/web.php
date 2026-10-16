@@ -1,5 +1,6 @@
 <?php
 
+// Memuat controller yang menangani setiap kelompok rute pada aplikasi presensi.
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\FileController;
@@ -14,155 +15,107 @@ use App\Http\Controllers\ProfilController;
 use App\Http\Controllers\ShiftController;
 use Illuminate\Support\Facades\Route;
 
-/*
-|--------------------------------------------------------------------------
-| Sistem Presensi Karyawan UMKM Restoran - Web Routes
-|--------------------------------------------------------------------------
-| Menyimpan seluruh rute web aplikasi presensi. Autentikasi memakai session
-| guard ringan (lihat middleware EnsureAuthenticated), sedangkan pembatasan
-| akses per peran memakai middleware EnsureRole ('role:admin' / 'role:karyawan').
-*/
 
-// Mengarahkan pengguna ke halaman login ketika mengakses root aplikasi.
+// Mengarahkan pengguna ke halaman login ketika membuka halaman utama.
 Route::get('/', fn () => redirect()->route('login'));
 
-// Menampilkan halaman login untuk pengguna yang belum masuk.
+// Menampilkan halaman login untuk pengguna yang belum masuk ke sistem.
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-// Menangani proses autentikasi login, dibatasi per akun+IP (lihat RateLimiter 'login' di RouteServiceProvider) untuk mencegah brute force
-// tanpa memblokir karyawan lain yang memakai jaringan yang sama.
+// Menangani proses login dengan pembatasan percobaan (throttle login) untuk mencegah tebakan password berulang.
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login')->name('login.submit');
-// Menangani proses logout dan mengakhiri sesi pengguna yang sedang login.
+// Menangani proses logout dan mengakhiri sesi pengguna.
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 
-// Membatasi middleware TandaiAlphaOtomatis (jalur cadangan penanda "Tidak
-// Presensi" otomatis - lihat docblock kelasnya) agar hanya berjalan pada
-// rute yang mensyaratkan sesi aktif di grup ini, bukan pada grup middleware
-// global 'web' (app/Http/Kernel.php) yang berjalan di setiap request publik
-// termasuk halaman /login yang belum login sama sekali.
+// Membatasi akses seluruh rute di bawah ini hanya untuk pengguna yang sudah login dengan sesi valid; middleware TandaiAlphaOtomatis menandai karyawan tanpa presensi sebagai Alpha secara otomatis.
 Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::class])->group(function () {
-    // Menampilkan halaman dashboard untuk pengguna yang sudah login.
+    // Menampilkan halaman dashboard untuk admin; karyawan akan diarahkan ke halaman presensi.
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
 
-    // Membatasi akses menu Master Data (Karyawan, Jabatan, Shift) hanya untuk role admin.
+    // Membatasi akses data master (karyawan, jabatan, dan shift) hanya untuk admin.
     Route::middleware('role:admin')->group(function () {
+        // Menyediakan rute pengelolaan data karyawan (daftar, detail, tambah, ubah, dan hapus).
         Route::resource('karyawan', KaryawanController::class);
+        // Menyediakan rute pengelolaan data jabatan tanpa halaman detail.
         Route::resource('jabatan', JabatanController::class)->only(['index', 'create', 'store', 'edit', 'update', 'destroy']);
+        // Menyediakan rute pengelolaan data shift tanpa halaman detail.
         Route::resource('shift', ShiftController::class)->only(['index', 'create', 'store', 'edit', 'update', 'destroy']);
     });
 
-    // Menyediakan fitur Presensi sesuai peran: admin mengelola Hari Libur dan
-    // Riwayat Presensi, sedangkan karyawan melakukan Presensi Masuk/Pulang
-    // serta melihat Riwayat Presensi miliknya sendiri.
+    // Membatasi akses presensi harian hanya untuk karyawan: menampilkan halaman presensi serta menangani presensi masuk dan pulang dengan pembatasan permintaan.
     Route::middleware('role:karyawan')->group(function () {
-        // Menampilkan halaman presensi untuk karyawan.
         Route::get('/presensi', [PresensiController::class, 'index'])->name('presensi.index');
-        // Menangani proses pencatatan presensi masuk karyawan.
-        // Throttle 10/menit PER AKUN (RateLimiter 'presensi'): menahan flood request otomatis, sekaligus cukup longgar untuk
-        // penggunaan normal (klik ganda karena koneksi lambat) dan tidak saling memblokir karyawan satu jaringan.
         Route::post('/presensi/masuk', [PresensiController::class, 'masuk'])->middleware('throttle:presensi')->name('presensi.masuk');
-        // Menangani proses pencatatan presensi pulang karyawan.
         Route::post('/presensi/pulang', [PresensiController::class, 'pulang'])->middleware('throttle:presensi')->name('presensi.pulang');
     });
-    // Membatasi akses CRUD Hari Libur hanya untuk role admin.
+    // Membatasi akses pengelolaan hari libur hanya untuk admin.
     Route::middleware('role:admin')->group(function () {
         Route::resource('hari-libur', HariLiburController::class)->only(['index', 'show', 'create', 'store', 'edit', 'update', 'destroy']);
     });
-    // Menampilkan daftar riwayat presensi berdasarkan peran pengguna (admin melihat semua, karyawan melihat miliknya sendiri).
+    // Menampilkan halaman riwayat presensi beserta detail presensi untuk admin dan karyawan pemilik data.
     Route::get('/riwayat-presensi', [PresensiController::class, 'riwayat'])->name('presensi.riwayat');
-    // Menampilkan detail satu baris riwayat presensi.
     Route::get('/riwayat-presensi/{presensi}/detail', [PresensiController::class, 'riwayatDetail'])->name('presensi.riwayat.detail');
 
-    // Menyediakan koreksi manual satu baris Presensi - Admin only. 
-    // satu-satunya "jalan keluar" adalah lewat approve Izin (yang hanya bisa
-    // mengubah status jadi Izin/Sakit/Cuti, tidak bisa memperbaiki jam_masuk/
-    // jam_pulang) atau intervensi langsung ke database. Lihat
-    // PresensiController::edit()/update() untuk detail otorisasi & validasi.
+    // Membatasi akses koreksi presensi (halaman edit dan proses pembaruan) hanya untuk admin.
     Route::middleware('role:admin')->group(function () {
-        // Menampilkan form koreksi manual satu baris presensi.
         Route::get('/riwayat-presensi/{presensi}/edit', [PresensiController::class, 'edit'])->name('presensi.riwayat.edit');
-        // Menangani proses penyimpanan hasil koreksi manual presensi.
         Route::put('/riwayat-presensi/{presensi}', [PresensiController::class, 'update'])->name('presensi.riwayat.update');
     });
 
-    // Menampilkan foto presensi masuk/pulang lewat controller (bukan
-    // asset('storage/...')) supaya tidak bergantung pada symlink
-    // public/storage. Lihat FileController untuk penjelasan lengkap.
+    // Menampilkan foto presensi masuk atau pulang untuk admin atau karyawan pemilik presensi; parameter tipe dibatasi pada masuk dan pulang.
     Route::get('/riwayat-presensi/{presensi}/foto/{tipe}', [FileController::class, 'fotoPresensi'])
         ->whereIn('tipe', ['masuk', 'pulang'])
         ->name('presensi.foto');
 
-    // Menampilkan foto referensi karyawan lewat controller (privat): admin untuk semua karyawan, karyawan hanya untuk dirinya sendiri.
+    // Menampilkan foto wajah karyawan khusus untuk admin atau karyawan yang bersangkutan.
     Route::get('/foto-karyawan/{karyawan}', [FileController::class, 'fotoKaryawan'])->name('karyawan.foto');
 
-    // Menyediakan pengajuan Izin & Lembur untuk kedua arah proses:
-    // - Izin/Sakit/Cuti: karyawan mengajukan miliknya sendiri, admin menyetujui/menolak.
-    // - Lembur: admin mengajukan untuk karyawan tertentu, karyawan tersebut yang menyetujui/menolak.
-    // Kedua arah memakai halaman daftar yang sama; aksi setujui/tolak terbuka
-    // untuk kedua role di sini dan controller yang menentukan siapa boleh
-    // memutuskan jenis pengajuan yang mana.
-    // Menampilkan daftar pengajuan Izin/Lembur berdasarkan peran pengguna.
+    // Menampilkan halaman daftar pengajuan izin, sakit, cuti, dan lembur untuk admin dan karyawan.
     Route::get('/izin', [IzinController::class, 'index'])->name('izin.index');
+    // Membatasi pengajuan izin, sakit, atau cuti hanya untuk karyawan, dengan pembatasan jumlah pengajuan.
     Route::middleware('role:karyawan')->group(function () {
-        // Menampilkan form pengajuan Izin/Sakit/Cuti untuk karyawan.
         Route::get('/izin/ajukan', [IzinController::class, 'create'])->name('izin.create');
-        // Menangani proses penyimpanan pengajuan Izin/Sakit/Cuti dari karyawan.
         Route::post('/izin', [IzinController::class, 'store'])->middleware('throttle:pengajuan')->name('izin.store');
     });
+    // Membatasi pengajuan lembur hanya untuk admin.
     Route::middleware('role:admin')->group(function () {
-        // Menampilkan form pengajuan Lembur oleh admin untuk karyawan tertentu.
         Route::get('/izin/ajukan-lembur', [IzinController::class, 'createLembur'])->name('izin.lembur.create');
-        // Menangani proses penyimpanan pengajuan Lembur dari admin.
         Route::post('/izin/lembur', [IzinController::class, 'storeLembur'])->name('izin.lembur.store');
     });
-    // Menangani proses persetujuan pengajuan Izin/Lembur.
+    // Menangani keputusan setuju atau tolak pengajuan dengan pembatasan permintaan; hak memutuskan diperiksa pada controller berdasarkan jenis pengajuan.
     Route::post('/izin/{izin}/setujui', [IzinController::class, 'setujui'])->middleware('throttle:keputusan')->name('izin.setujui');
-    // Menangani proses penolakan pengajuan Izin/Lembur.
     Route::post('/izin/{izin}/tolak', [IzinController::class, 'tolak'])->middleware('throttle:keputusan')->name('izin.tolak');
 
-    // Menampilkan detail serta menyediakan edit/hapus pengajuan Izin/Lembur -
-    // hanya boleh selama status masih Menunggu, dan hanya oleh pihak yang
-    // mengajukan (lihat authorizeEdit()).
+    // Menampilkan detail pengajuan serta menyediakan rute ubah, pembaruan, dan penghapusan pengajuan.
     Route::get('/izin/{izin}', [IzinController::class, 'show'])->name('izin.show');
     Route::get('/izin/{izin}/edit', [IzinController::class, 'edit'])->name('izin.edit');
     Route::put('/izin/{izin}', [IzinController::class, 'update'])->name('izin.update');
     Route::delete('/izin/{izin}', [IzinController::class, 'destroy'])->name('izin.destroy');
 
-    // Menampilkan lampiran bukti izin/sakit/cuti lewat controller (bukan
-    // asset('storage/...')) supaya tidak bergantung pada symlink
-    // public/storage. izin.bukti = preview inline (dipakai modal),
-    // izin.bukti.unduh = paksa download dengan nama file asli. Lihat FileController.
-    // Satu pengajuan boleh memiliki hingga 3 bukti; {urutan} (mulai 0, opsional) memilih bukti yang dibuka/diunduh.
+    // Menyediakan rute unduhan dan tampilan bukti pengajuan berdasarkan urutan lampiran (opsional, harus berupa angka).
     Route::get('/izin/{izin}/bukti/unduh/{urutan?}', [FileController::class, 'buktiUnduh'])->whereNumber('urutan')->name('izin.bukti.unduh');
     Route::get('/izin/{izin}/bukti/{urutan?}', [FileController::class, 'bukti'])->whereNumber('urutan')->name('izin.bukti');
 
-    // Membatasi akses menu Laporan (rekap presensi, cetak, dan ekspor) hanya untuk role admin.
+    // Membatasi akses laporan rekap presensi hanya untuk admin, meliputi rekap seluruh karyawan dan rekap detail per karyawan beserta tampilan cetak dan ekspor Excel.
     Route::middleware('role:admin')->controller(LaporanController::class)->prefix('laporan')->name('laporan.')->group(function () {
-        // Menampilkan rekap presensi seluruh karyawan.
+        // Menampilkan rekap presensi seluruh karyawan beserta cetak dan ekspor Excel.
         Route::get('/rekap-presensi', 'rekap')->name('rekap');
-        // Menampilkan rekap presensi seluruh karyawan dalam format cetak.
         Route::get('/rekap-presensi/print', 'rekapPrint')->name('rekap.print');
-        // Menyediakan ekspor data rekap presensi seluruh karyawan.
         Route::get('/rekap-presensi/export', 'rekapExport')->name('rekap.export');
-        // Menampilkan rekap presensi detail untuk satu karyawan.
+        // Menampilkan rekap detail satu karyawan beserta cetak dan ekspor Excel.
         Route::get('/rekap-presensi/{karyawan}', 'rekapDetail')->name('rekap.detail');
-        // Menampilkan rekap presensi detail satu karyawan dalam format cetak.
         Route::get('/rekap-presensi/{karyawan}/print', 'rekapDetailPrint')->name('rekap.detail.print');
-        // Menyediakan ekspor data rekap presensi detail satu karyawan.
         Route::get('/rekap-presensi/{karyawan}/export', 'rekapDetailExport')->name('rekap.detail.export');
     });
 
-    // Menyediakan halaman Profil, berlaku untuk semua pengguna yang sudah login apa pun perannya.
+    // Menampilkan halaman profil dan menyediakan rute pembaruan data profil serta penggantian password.
     Route::get('/profil', [ProfilController::class, 'show'])->name('profil.show');
     Route::put('/profil', [ProfilController::class, 'update'])->name('profil.update');
     Route::put('/profil/password', [ProfilController::class, 'updatePassword'])->name('profil.password');
 
-    // Membatasi akses halaman Pengaturan hanya untuk role admin.
+    // Membatasi akses pengaturan presensi hanya untuk admin, meliputi pengaturan selfie, radius lokasi, dan izin galeri karyawan.
     Route::middleware('role:admin')->group(function () {
         Route::get('/setting', [PengaturanController::class, 'edit'])->name('setting.edit');
         Route::put('/setting', [PengaturanController::class, 'update'])->name('setting.update');
-        // Menangani pemberian/pencabutan izin akses "Pilih dari Galeri" saat presensi - dipindahkan
-        // ke halaman Setting Presensi (sebelumnya per-karyawan di halaman Edit Karyawan) - lihat
-        // PengaturanController::izinGaleri() dan Karyawan::bolehGaleri().
         Route::post('/setting/izin-galeri', [PengaturanController::class, 'izinGaleri'])->name('setting.izinGaleri');
     });
 });

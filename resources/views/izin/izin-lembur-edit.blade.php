@@ -1,11 +1,13 @@
-{{-- Menampilkan halaman edit pengajuan lembur karyawan. --}}
+{{-- Menampilkan halaman form edit pengajuan lembur milik karyawan. --}}
 @extends('layouts.app')
 @section('title', 'Edit Pengajuan Lembur')
 
 @section('content')
+{{-- Menampilkan judul halaman beserta navigasi breadcrumb untuk perubahan pengajuan lembur. --}}
 <x-page-header title="Edit Pengajuan Lembur" subtitle="Perbarui data pengajuan lembur"
     :breadcrumb="[['label' => 'Presensi'], ['label' => 'Pengajuan', 'url' => route('izin.index')], ['label' => 'Edit Lembur']]" />
 
+{{-- Menyiapkan data shift, jam lembur awal, dan peta shift karyawan yang dibutuhkan oleh form perubahan lembur. --}}
 @php
     // Menyusun data shift menjadi format JSON untuk dipakai oleh komponen Alpine.js di sisi frontend.
     $shiftsJson = $shiftList->map(fn ($s) => [
@@ -19,19 +21,20 @@
     $jamMulaiAwal = $item->jam_mulai ? \Illuminate\Support\Carbon::parse($item->jam_mulai)->format('H:i') : null;
     $jamSelesaiAwal = $item->jam_selesai ? \Illuminate\Support\Carbon::parse($item->jam_selesai)->format('H:i') : null;
 
-    // Menyusun peta id_karyawan ke id_shift agar kolom Shift (read-only)
-    // otomatis terisi sesuai shift tetap karyawan saat Karyawan dipilih.
+    // Menyusun peta id_karyawan ke id_shift agar kolom Shift (read-only) otomatis terisi sesuai shift tetap karyawan saat Karyawan dipilih.
     $shiftKaryawanMap = $karyawan->mapWithKeys(fn ($k) => [$k->id_karyawan => $k->id_shift]);
 @endphp
 
+{{-- Menampilkan wadah utama yang memuat form perubahan pengajuan lembur. --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8">
-    {{-- Menyediakan input untuk proses pembaruan data pengajuan lembur. --}}
+    {{-- Menyediakan input untuk proses pembaruan data pengajuan lembur; perilaku form dikendalikan oleh komponen Alpine.js lemburForm. --}}
     <form method="POST" action="{{ route('izin.update', $item) }}"
         x-data="lemburForm({{ Js::from($shiftsJson) }}, '{{ old('id_shift', $item->id_shift) }}', {{ Js::from($shiftKaryawanMap) }})">
         @csrf @method('PUT')
+        {{-- Menyimpan ID shift pada input tersembunyi yang nilainya mengikuti shift karyawan terpilih. --}}
         <input type="hidden" name="id_shift" :value="idShift">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {{-- Baris 1: Karyawan dan Shift (otomatis). --}}
+            {{-- Menyediakan pilihan karyawan dengan pencarian nama, dengan nilai awal dari data pengajuan; shift otomatis menyesuaikan ketika karyawan dipilih. --}}
             <div>
                 <label class="block text-body-md font-semibold mb-1.5">Karyawan <span class="text-error">*</span></label>
                 <x-searchable-select
@@ -44,6 +47,7 @@
                     @searchable-select-change="setShiftDariKaryawan($event.detail.value)" />
                 @error('id_karyawan')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
             </div>
+            {{-- Menampilkan shift karyawan terpilih secara read-only beserta pesan kesalahan validasi. --}}
             <div>
                 <label class="block text-body-md font-semibold mb-1.5">Shift</label>
                 <div class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-low text-body-md text-on-surface-variant truncate" x-text="shiftLabel"></div>
@@ -51,7 +55,7 @@
                 @error('id_shift')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
             </div>
 
-            {{-- Baris 2: Tanggal Lembur dan Mulai Lembur. --}}
+            {{-- Menyediakan input tanggal lembur dan jam mulai lembur dengan nilai awal dari data pengajuan. --}}
             <div>
                 <label class="block text-body-md font-semibold mb-1.5">Tanggal Lembur <span class="text-error">*</span></label>
                 <input type="date" name="tanggal_lembur" value="{{ old('tanggal_lembur', $item->tanggal_mulai->toDateString()) }}" required
@@ -67,7 +71,7 @@
                 @error('mulai_lembur')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
             </div>
 
-            {{-- Baris 3: Selesai Lembur dan Alasan. --}}
+            {{-- Menyediakan input jam selesai lembur dan alasan lembur dengan nilai awal dari data pengajuan. --}}
             <div>
                 <label class="block text-body-md font-semibold mb-1.5">Selesai Lembur (WIB) <span class="text-error">*</span></label>
                 <input type="text" name="selesai_lembur" placeholder="jam:menit" inputmode="numeric" required

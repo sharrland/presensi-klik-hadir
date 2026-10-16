@@ -4,33 +4,28 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-// Menambahkan kolom "sidik jari visual" (perceptual hash) untuk foto presensi masuk/pulang, beserta
-// penanda apakah foto tersebut terdeteksi mirip dengan foto sebelumnya milik karyawan yang sama - lihat
-// App\Support\ImageHash dan diskusi "deteksi foto berulang lewat pHash" pada laporan audit keamanan
-// Klik Hadir. Hash HANYA dihitung untuk foto yang berasal dari galeri (lihat PresensiController), karena
-// foto dari kamera live tidak perlu dicek kemiripan - lihat kolom sumber_foto_masuk/pulang yang sudah
-// ada dari migration sebelumnya.
+// Digunakan untuk menambahkan kolom hash visual (pHash) foto dan penanda kemiripan foto pada tabel presensi sebagai bahan deteksi pemakaian foto yang sama.
 return new class extends Migration
 {
+    // Menambahkan kolom pHash dan penanda kemiripan foto pada tabel presensi ketika migrasi dijalankan.
     public function up(): void
     {
+        // Memperbarui struktur tabel presensi dengan kolom tambahan.
         Schema::table('presensi', function (Blueprint $table) {
-            // Disimpan sebagai string biner 64 karakter ('0'/'1'), lihat ImageHash::hitung(). NULL berarti
-            // belum dihitung (mis. foto dari kamera, atau file tidak bisa dibaca GD sebagai gambar).
+            // Menyimpan hash visual foto presensi masuk dan pulang sebagai dasar pembandingan kemiripan foto.
             $table->string('phash_foto_masuk', 64)->nullable()->after('sumber_foto_masuk');
             $table->string('phash_foto_pulang', 64)->nullable()->after('sumber_foto_pulang');
 
-            // Ditandai TRUE jika, saat foto ini diunggah, ditemukan foto SEBELUMNYA milik karyawan yang
-            // sama dengan jarak Hamming <= ImageHash::AMBANG_MIRIP. Ini murni PENANDA untuk ditinjau
-            // admin - TIDAK pernah dipakai untuk otomatis menolak presensi (lihat catatan potensi false
-            // positive pada ImageHash dan laporan pengujian).
+            // Menandai apakah foto presensi masuk dan pulang mirip dengan foto presensi sebelumnya, dengan nilai bawaan tidak mirip.
             $table->boolean('foto_masuk_mirip_sebelumnya')->default(false)->after('phash_foto_masuk');
             $table->boolean('foto_pulang_mirip_sebelumnya')->default(false)->after('phash_foto_pulang');
         });
     }
 
+    // Menghapus kolom pHash dan penanda kemiripan foto dari tabel presensi ketika migrasi dibatalkan.
     public function down(): void
     {
+        // Memperbarui struktur tabel presensi dengan menghapus kolom tambahan.
         Schema::table('presensi', function (Blueprint $table) {
             $table->dropColumn([
                 'phash_foto_masuk',

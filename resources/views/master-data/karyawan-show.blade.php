@@ -1,9 +1,9 @@
-{{-- Menampilkan halaman detail data karyawan berdasarkan karyawan yang dipilih. --}}
+{{-- Menampilkan halaman detail data karyawan berdasarkan karyawan yang dipilih, berisi foto karyawan beserta informasi akun dan kepegawaian. --}}
 @extends('layouts.app')
 @section('title', 'Detail Karyawan')
 
 @section('content')
-{{-- Menampilkan judul halaman, breadcrumb, dan tombol untuk mengedit data karyawan ini. --}}
+{{-- Menampilkan nama karyawan sebagai judul halaman, breadcrumb, dan tombol untuk mengedit data karyawan ini. --}}
 <x-page-header title="{{ $item->user->nama }}" subtitle="Detail data karyawan"
     :breadcrumb="[['label' => 'Master Data'], ['label' => 'Data Karyawan', 'url' => route('karyawan.index')], ['label' => 'Detail']]">
     <x-slot:action>
@@ -14,10 +14,9 @@
 </x-page-header>
 
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-6 sm:p-8">
-    {{-- Susunan detail: BAGIAN KANAN = data karyawan dalam 3 kolom (baris 1: nama lengkap, username, email; baris 2: jabatan, shift,
-         tanggal masuk; baris 3: no. HP, alamat, status akun), BAGIAN KIRI = foto karyawan berbentuk persegi. --}}
+    {{-- Menampilkan susunan detail dalam dua bagian: foto karyawan berbentuk persegi di kiri dan data karyawan dalam tiga kolom di kanan (baris 1: nama lengkap, username, email; baris 2: jabatan, shift, tanggal masuk; baris 3: no. HP, alamat, status akun). --}}
     <div class="grid grid-cols-1 md:grid-cols-4 gap-8">
-        {{-- Menampilkan foto karyawan berbentuk persegi di bagian KIRI, atau ikon orang bila belum ada foto. --}}
+        {{-- Menampilkan foto karyawan berbentuk persegi di bagian kiri dari sumber App\Support\FotoProfil, atau ikon orang bila belum ada foto. --}}
         <div class="md:col-span-1">
             <p class="text-caption text-on-surface-variant mb-1">Foto Karyawan</p>
             <div class="w-full max-w-[240px] aspect-square rounded-xl bg-secondary-container overflow-hidden border border-outline-variant flex items-center justify-center">
@@ -45,7 +44,7 @@
                     <p class="text-body-md font-semibold">{{ $item->user->email }}</p>
                 </div>
             </div>
-            {{-- Menampilkan informasi kepegawaian: Jabatan, Shift, dan Tanggal Masuk. --}}
+            {{-- Menampilkan informasi kepegawaian: Jabatan, Shift beserta jam kerjanya, dan Tanggal Masuk. --}}
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5 pb-6 mb-6 border-b border-outline-variant/20">
                 <div>
                     <p class="text-caption text-on-surface-variant mb-1">Jabatan</p>
@@ -60,7 +59,7 @@
                     <p class="text-body-md font-semibold">{{ $item->tanggal_masuk->translatedFormat('d F Y') }}</p>
                 </div>
             </div>
-            {{-- Menampilkan informasi tambahan: No. HP, Alamat, dan Status Akun. --}}
+            {{-- Menampilkan informasi tambahan: No. HP dan Alamat (tanda "-" bila kosong), serta Status Akun. --}}
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5">
                 <div>
                     <p class="text-caption text-on-surface-variant mb-1">No. HP</p>

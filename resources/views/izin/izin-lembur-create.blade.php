@@ -1,11 +1,13 @@
-{{-- Menampilkan halaman pengajuan lembur karyawan oleh admin. --}}
+{{-- Menampilkan halaman form pengajuan lembur untuk karyawan oleh admin. --}}
 @extends('layouts.app')
 @section('title', 'Ajukan Lembur')
 
 @section('content')
+{{-- Menampilkan judul halaman beserta navigasi breadcrumb untuk pengajuan lembur. --}}
 <x-page-header title="Ajukan Lembur" subtitle="Ajukan lembur kepada karyawan"
     :breadcrumb="[['label' => 'Presensi'], ['label' => 'Pengajuan', 'url' => route('izin.index')], ['label' => 'Ajukan Lembur']]" />
 
+{{-- Menyiapkan data shift dan peta shift karyawan yang dibutuhkan oleh form pengajuan lembur. --}}
 @php
     // Menyusun data shift menjadi format JSON untuk dipakai oleh komponen Alpine.js di sisi frontend.
     $shiftsJson = $shiftList->map(fn ($s) => [
@@ -15,19 +17,20 @@
         'jam_pulang' => \Illuminate\Support\Carbon::parse($s->jam_pulang)->format('H:i'),
     ]);
 
-    // Menyusun peta id_karyawan ke id_shift agar kolom Shift (read-only)
-    // otomatis terisi sesuai shift tetap karyawan saat Karyawan dipilih.
+    // Menyusun peta id_karyawan ke id_shift agar kolom Shift (read-only) otomatis terisi sesuai shift tetap karyawan saat Karyawan dipilih.
     $shiftKaryawanMap = $karyawan->mapWithKeys(fn ($k) => [$k->id_karyawan => $k->id_shift]);
 @endphp
 
+{{-- Menampilkan wadah utama yang memuat form pengajuan lembur. --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8">
-    {{-- Menyediakan input untuk proses pengajuan lembur baru. --}}
+    {{-- Menyediakan input untuk proses pengajuan lembur baru; perilaku form dikendalikan oleh komponen Alpine.js lemburForm. --}}
     <form method="POST" action="{{ route('izin.lembur.store') }}"
         x-data="lemburForm({{ Js::from($shiftsJson) }}, '{{ old('id_shift') }}', {{ Js::from($shiftKaryawanMap) }})">
         @csrf
+        {{-- Menyimpan ID shift pada input tersembunyi yang nilainya mengikuti shift karyawan terpilih. --}}
         <input type="hidden" name="id_shift" :value="idShift">
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {{-- Baris 1: Karyawan dan Shift (otomatis). --}}
+            {{-- Menyediakan pilihan karyawan dengan pencarian nama; shift otomatis menyesuaikan ketika karyawan dipilih. --}}
             <div>
                 <label class="block text-body-md font-semibold mb-1.5">Karyawan <span class="text-error">*</span></label>
                 <x-searchable-select
@@ -40,6 +43,7 @@
                     @searchable-select-change="setShiftDariKaryawan($event.detail.value)" />
                 @error('id_karyawan')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
             </div>
+            {{-- Menampilkan shift karyawan terpilih secara read-only beserta pesan kesalahan validasi. --}}
             <div>
                 <label class="block text-body-md font-semibold mb-1.5">Shift</label>
                 <div class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-low text-body-md text-on-surface-variant truncate" x-text="shiftLabel"></div>
@@ -47,7 +51,7 @@
                 @error('id_shift')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
             </div>
 
-            {{-- Baris 2: Tanggal Lembur dan Mulai Lembur. --}}
+            {{-- Menyediakan input tanggal lembur dan jam mulai lembur. --}}
             <div>
                 <label class="block text-body-md font-semibold mb-1.5">Tanggal Lembur <span class="text-error">*</span></label>
                 <input type="date" name="tanggal_lembur" value="{{ old('tanggal_lembur') }}" required
@@ -63,7 +67,7 @@
                 @error('mulai_lembur')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
             </div>
 
-            {{-- Baris 3: Selesai Lembur dan Alasan. --}}
+            {{-- Menyediakan input jam selesai lembur dan alasan lembur. --}}
             <div>
                 <label class="block text-body-md font-semibold mb-1.5">Selesai Lembur (WIB) <span class="text-error">*</span></label>
                 <input type="text" name="selesai_lembur" placeholder="jam:menit" inputmode="numeric" required

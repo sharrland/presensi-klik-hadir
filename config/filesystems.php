@@ -1,41 +1,22 @@
 <?php
 
+// Digunakan untuk menentukan konfigurasi penyimpanan berkas (disk) aplikasi beserta tautan simbolik storage.
 return [
 
-    /*
-    |--------------------------------------------------------------------------
-    | Default Filesystem Disk
-    |--------------------------------------------------------------------------
-    |
-    | Here you may specify the default filesystem disk that should be used
-    | by the framework. The "local" disk, as well as a variety of cloud
-    | based disks are available to your application. Just store away!
-    |
-    */
-
+    // Menentukan disk bawaan berdasarkan FILESYSTEM_DISK (bawaan local).
     'default' => env('FILESYSTEM_DISK', 'local'),
 
-    /*
-    |--------------------------------------------------------------------------
-    | Filesystem Disks
-    |--------------------------------------------------------------------------
-    |
-    | Here you may configure as many filesystem "disks" as you wish, and you
-    | may even configure multiple disks of the same driver. Defaults have
-    | been set up for each driver as an example of the required values.
-    |
-    | Supported Drivers: "local", "ftp", "sftp", "s3"
-    |
-    */
-
+    // Menentukan daftar disk penyimpanan yang tersedia beserta driver dan lokasinya.
     'disks' => [
 
+        // Menentukan disk lokal pada storage/app yang tidak dapat diakses langsung dari web.
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app'),
             'throw' => false,
         ],
 
+        // Menentukan disk publik pada storage/app/public yang dapat diakses melalui URL /storage setelah tautan storage dibuat.
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),
@@ -44,12 +25,7 @@ return [
             'throw' => false,
         ],
 
-        // Disk khusus untuk file yang WAJIB privat (foto presensi & bukti izin/sakit/cuti).
-        // Root-nya sengaja BUKAN storage_path('app/public'), sehingga tidak mungkin ikut ter-expose
-        // meski suatu saat perintah `php artisan storage:link` dijalankan (mis. tanpa sadar oleh
-        // admin/hosting cPanel) — symlink 'links' di bawah hanya menautkan folder 'public', bukan
-        // folder ini. Semua akses file di disk ini WAJIB lewat FileController (ada pengecekan
-        // otorisasi Akses::bolehLihatPresensi/bolehLihatIzin), tidak pernah lewat URL publik langsung.
+        // Menentukan disk privat pada storage/app/presensi_private untuk berkas presensi (misalnya bukti pengajuan) yang tidak boleh diakses langsung dari web dan disajikan melalui FileController.
         'presensi_private' => [
             'driver' => 'local',
             'root' => storage_path('app/presensi_private'),
@@ -57,6 +33,7 @@ return [
             'throw' => false,
         ],
 
+        // Menentukan disk Amazon S3 beserta kredensial, bucket, dan endpoint dari berkas .env.
         's3' => [
             'driver' => 's3',
             'key' => env('AWS_ACCESS_KEY_ID'),
@@ -71,17 +48,7 @@ return [
 
     ],
 
-    /*
-    |--------------------------------------------------------------------------
-    | Symbolic Links
-    |--------------------------------------------------------------------------
-    |
-    | Here you may configure the symbolic links that will be created when the
-    | `storage:link` Artisan command is executed. The array keys should be
-    | the locations of the links and the values should be their targets.
-    |
-    */
-
+    // Menentukan tautan simbolik yang dibuat oleh perintah storage:link, yaitu public/storage menuju storage/app/public.
     'links' => [
         public_path('storage') => storage_path('app/public'),
     ],

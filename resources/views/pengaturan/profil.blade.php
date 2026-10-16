@@ -1,18 +1,19 @@
+{{-- Menampilkan halaman Profil Saya untuk semua pengguna yang login (admin dan karyawan), berisi kartu profil singkat, form pembaruan data akun, dan form pembaruan password. --}}
 @extends('layouts.app')
 @section('title', 'Profil Saya')
 
 @section('content')
-{{-- Menampilkan judul dan sub-judul halaman Profil Saya. --}}
+{{-- Menampilkan judul dan subjudul halaman Profil Saya. --}}
 <x-page-header title="Profil Saya" subtitle="Kelola informasi akun dan keamanan Anda" />
 
+{{-- Menampilkan susunan halaman dalam tiga kolom: kartu profil di kiri, form data akun di kanan, dan form keamanan password selebar penuh di bawahnya. --}}
 <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
 
-    {{-- Menampilkan kartu profil singkat pengguna beserta informasi shift, email, tanggal bergabung, dan update terakhir. --}}
+    {{-- Menampilkan kartu profil singkat pengguna beserta informasi shift, email, tanggal bergabung, dan waktu pembaruan terakhir akun. --}}
     <div class="lg:col-span-1 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8">
         {{-- Menampilkan avatar, nama lengkap, username, dan badge role pengguna. --}}
         <div class="flex flex-col items-center text-center">
-            {{-- Menampilkan foto karyawan (diunggah admin) pada ikon profil dengan ukuran dan bentuk bulat yang sama; bila belum ada foto,
-                 tetap menampilkan ikon orang. Karyawan tidak dapat menambah, mengubah, atau menghapus foto ini. --}}
+            {{-- Menampilkan foto karyawan (diunggah admin) pada ikon profil bulat dari sumber App\Support\FotoProfil, atau ikon orang bila belum ada foto; karyawan tidak dapat menambah, mengubah, atau menghapus foto ini. --}}
             <div class="w-24 h-24 rounded-full bg-secondary-container overflow-hidden border border-outline-variant flex items-center justify-center shrink-0">
                 @if($fotoProfil = \App\Support\FotoProfil::untuk($user->karyawan))
                     <img src="{{ $fotoProfil }}" alt="Foto profil {{ $user->nama }}" class="w-full h-full object-cover">
@@ -27,7 +28,7 @@
             </span>
         </div>
 
-        {{-- Menampilkan informasi shift (jika karyawan memilikinya), email, tanggal bergabung, dan waktu update terakhir akun. --}}
+        {{-- Menampilkan informasi shift (jika karyawan memilikinya), email, tanggal bergabung, dan waktu pembaruan terakhir akun. --}}
         <div class="mt-6 pt-6 border-t border-outline-variant/20 space-y-3">
             @if($user->karyawan?->shift)
             <div class="flex items-center gap-3 text-body-md text-on-surface-variant">
@@ -50,16 +51,17 @@
         </div>
     </div>
 
-    {{-- Menyediakan formulir untuk memperbarui nama, username, dan email akun pengguna. --}}
+    {{-- Menyediakan card form untuk memperbarui nama, username, dan email akun pengguna. --}}
     <div class="lg:col-span-2 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8">
         <h2 class="text-lg font-semibold mb-1">Profile</h2>
         <p class="text-body-md text-on-surface-variant mb-6">Perbarui nama, username, dan email akun Anda.</p>
 
+        {{-- Menyediakan form untuk mengirim perubahan data akun ke proses pembaruan (route profil.update) dengan method PUT. --}}
         <form method="POST" action="{{ route('profil.update') }}">
             @csrf
             @method('PUT')
             <div class="flex flex-col gap-5">
-                {{-- Menyediakan input nama lengkap yang dapat diubah, beserta kolom jabatan yang hanya bersifat tampilan (disabled). --}}
+                {{-- Menyediakan input Nama Lengkap yang dapat diubah, beserta kolom Jabatan yang hanya bersifat tampilan (disabled) dan menampilkan "Admin" atau "Karyawan" beserta nama jabatannya. --}}
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div>
                         <label class="block text-body-md font-semibold mb-1.5">Nama Lengkap <span class="text-error">*</span></label>
@@ -73,7 +75,7 @@
                             class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-low text-body-md text-on-surface-variant">
                     </div>
                 </div>
-                {{-- Menyediakan input username dan email yang dapat diubah, masing-masing dengan validasi wajib diisi. --}}
+                {{-- Menyediakan input Username dan Email yang dapat diubah, masing-masing wajib diisi. --}}
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                     <div>
                         <label class="block text-body-md font-semibold mb-1.5">Username <span class="text-error">*</span></label>
@@ -97,21 +99,19 @@
         </form>
     </div>
 
-    {{-- Menyediakan formulir untuk memperbarui password akun pengguna beserta validasi kecocokan konfirmasi password.
-         State Alpine (showCurrent/showNew/showConfirm) mengatur toggle tampilkan/sembunyikan tiap input password,
-         sedangkan getter cocok() memvalidasi kecocokan konfirmasi terhadap password baru secara real-time. --}}
+    {{-- Menyediakan card form untuk memperbarui password akun pengguna; state Alpine (showCurrent, showNew, showConfirm) mengatur tampil/sembunyi tiap input password, sedangkan getter cocok() memvalidasi kecocokan konfirmasi terhadap password baru secara real-time. --}}
     <div class="lg:col-span-3 bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8"
         x-data="{ showCurrent: false, showNew: false, showConfirm: false, password: '', passwordConfirmation: '', get cocok() { return this.passwordConfirmation === '' || this.password === this.passwordConfirmation; } }">
         <h2 class="text-lg font-semibold mb-1">Keamanan</h2>
         <p class="text-body-md text-on-surface-variant mb-6">Perbarui kata sandi akun Anda secara berkala untuk menjaga keamanan.</p>
 
-        {{-- Membatalkan pengiriman formulir apabila konfirmasi password tidak cocok dengan password baru. --}}
+        {{-- Menyediakan form untuk mengirim password baru ke proses pembaruan (route profil.password) dengan method PUT; pengiriman dibatalkan apabila konfirmasi password tidak cocok dengan password baru. --}}
         <form method="POST" action="{{ route('profil.password') }}" @submit="if (! cocok) $event.preventDefault()">
             @csrf
             @method('PUT')
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-5">
-                {{-- Menyediakan input password saat ini sebagai syarat verifikasi sebelum password diganti. --}}
                 <div>
+                    {{-- Menyediakan input Password Saat Ini sebagai syarat verifikasi sebelum password diganti. --}}
                     <label class="block text-body-md font-semibold mb-1.5">Password Saat Ini <span class="text-error">*</span></label>
                     <div class="relative">
                         <input :type="showCurrent ? 'text' : 'password'" name="current_password" required
@@ -123,8 +123,8 @@
                     </div>
                     @error('current_password')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
                 </div>
-                {{-- Menyediakan input password baru dengan validasi panjang 6-12 karakter yang ditampilkan secara real-time. --}}
                 <div>
+                    {{-- Menyediakan input Password Baru beserta pesan validasi panjang karakter yang tampil secara real-time. --}}
                     <label class="block text-body-md font-semibold mb-1.5">Password Baru <span class="text-error">*</span></label>
                     <div class="relative">
                         <input :type="showNew ? 'text' : 'password'" name="password" x-model="password" required minlength="8" maxlength="12"
@@ -139,8 +139,8 @@
                     <p class="text-caption text-error mt-1" x-show="password && (password.length < 6 || password.length > 12)" x-cloak>Password harus 6-12 karakter.</p>
                     <p class="text-caption text-on-surface-variant mt-1" x-show="!(password && (password.length < 6 || password.length > 12))">6-12 karakter.</p>
                 </div>
-                {{-- Menyediakan input konfirmasi password baru beserta validasi kecocokan secara real-time terhadap password baru. --}}
                 <div>
+                    {{-- Menyediakan input Konfirmasi Password beserta validasi kecocokan secara real-time terhadap password baru. --}}
                     <label class="block text-body-md font-semibold mb-1.5">Konfirmasi Password <span class="text-error">*</span></label>
                     <div class="relative">
                         <input :type="showConfirm ? 'text' : 'password'" name="password_confirmation" x-model="passwordConfirmation" required minlength="8" maxlength="12"

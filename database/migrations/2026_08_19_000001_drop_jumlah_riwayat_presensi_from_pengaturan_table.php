@@ -4,25 +4,25 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Menghapus kolom jumlah_riwayat_presensi dari tabel pengaturan. Kolom ini
- * sudah tidak dipakai di mana pun sejak fitur terkaitnya dihapus dari
- * halaman Setting Presensi, hanya tersisa hidden input dan aturan validasi
- * vestigial yang tidak berpengaruh ke logika apa pun. Konsisten dengan cara
- * migration 2026_08_15_000003 menghapus kolom hari_kerja yang bernasib sama.
- */
+// Digunakan untuk menghapus kolom jumlah_riwayat_presensi dari tabel pengaturan karena tidak lagi dipakai.
 return new class extends Migration
 {
+    // Menghapus kolom jumlah_riwayat_presensi dari tabel pengaturan ketika migrasi dijalankan.
     public function up(): void
     {
+        // Memperbarui struktur tabel pengaturan dengan menghapus kolom.
         Schema::table('pengaturan', function (Blueprint $table) {
+            // Menghapus kolom jumlah_riwayat_presensi.
             $table->dropColumn('jumlah_riwayat_presensi');
         });
     }
 
+    // Mengembalikan kolom jumlah_riwayat_presensi pada tabel pengaturan ketika migrasi dibatalkan.
     public function down(): void
     {
+        // Memperbarui struktur tabel pengaturan dengan menambahkan kembali kolom.
         Schema::table('pengaturan', function (Blueprint $table) {
+            // Menambahkan kembali kolom jumlah_riwayat_presensi dengan nilai bawaan 4, setelah kolom id.
             $table->unsignedTinyInteger('jumlah_riwayat_presensi')->default(4)->after('id');
         });
     }

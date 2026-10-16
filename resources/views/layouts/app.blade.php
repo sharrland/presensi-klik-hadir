@@ -1,81 +1,48 @@
+{{-- Digunakan sebagai kerangka halaman utama setelah login, yang memuat sidebar menu berdasarkan role, header, area konten halaman, footer, dan komponen toast. --}}
 <!DOCTYPE html>
 <html lang="id">
 <head>
+{{-- Menyediakan metadata dasar halaman dan judul yang dapat diatur oleh halaman turunan. --}}
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>@yield('title', 'Dashboard') - KlikHadir</title>
+{{-- Menampilkan ikon aplikasi (favicon) untuk berbagai ukuran dan perangkat. --}}
 <link rel="icon" type="image/x-icon" href="{{ asset('favicon.ico') }}">
 <link rel="icon" type="image/png" sizes="16x16" href="{{ asset('favicon-16x16.png') }}">
 <link rel="icon" type="image/png" sizes="32x32" href="{{ asset('favicon-32x32.png') }}">
 <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('apple-touch-icon.png') }}">
+{{-- Memuat font Inter dan ikon Material Symbols dari Google Fonts untuk tampilan antarmuka. --}}
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=block">
+{{-- Memuat pustaka SweetAlert2 untuk dialog konfirmasi dan notifikasi pada halaman. --}}
 <script src="{{ asset('assets/vendor/sweetalert2/sweetalert2.all.min.js') }}"></script>
-{{-- Menambahkan query string versi (mtime file) pada URL SETIAP asset LOKAL (bukan CDN pihak
-     ketiga, yang sudah otomatis ter-versi lewat nomor rilisnya sendiri di URL) - sidebar.js,
-     ui.js, presensi.js, app.js, tailwind-config.js, app.css. Tanpa ini, asset() menghasilkan
-     URL yang SELALU SAMA walau isi filenya berubah, sehingga browser boleh saja terus memakai
-     salinan lama dari cache tanpa pernah sadar ada versi baru - persis kerawanan yang sama yang
-     sebelumnya membuat .h-app-sidebar terpaksa didefinisikan ulang inline di bawah (lihat
-     komentarnya). Dampak paling parah dari cache basi pada skrip Alpine (sidebar.js/ui.js) BUKAN
-     sekadar tampilan lama - begitu salah satu skrip ini gagal ter-muat/ter-eksekusi versi
-     terbarunya, Alpine.data('sidebarState'/'searchableSelect') tidak pernah terdaftar, sehingga
-     SELURUH x-data yang bergantung padanya rusak total: tombol (mis. toggle submenu Presensi di
-     sidebar) berhenti merespons klik sama sekali, dan elemen yang seharusnya tersembunyi sampai
-     Alpine memprosesnya (x-cloak/x-show, mis. panel dropdown "Cari bulan/tahun") malah tetap
-     tampil apa adanya sejak halaman dimuat - dua gejala yang justru cocok dengan cache basi. --}}
+{{-- Menyiapkan fungsi penambah versi aset berdasarkan waktu perubahan file agar browser memuat berkas terbaru. --}}
 @php
+    // Menyiapkan fungsi untuk menambahkan versi (waktu perubahan file) pada URL aset agar browser memuat berkas terbaru.
     $assetV = fn (string $path) => asset($path) . '?v=' . (file_exists(public_path($path)) ? filemtime(public_path($path)) : time());
 @endphp
-{{-- Memuat skrip pendaftar komponen Alpine.data() sebelum skrip inti Alpine di bawahnya.
-     Skrip Alpine yang dimuat dengan defer akan langsung memanggil start() begitu proses
-     loading selesai (tidak menunggu DOMContentLoaded), sehingga pendaftaran Alpine.data()
-     yang dimuat setelahnya akan terlambat dan memicu error "X is not defined" pada x-data. --}}
+{{-- Memuat skrip sidebar, antarmuka, presensi, verifikasi wajah, dan aplikasi, serta Alpine.js dan stylesheet aplikasi dan Tailwind dengan penanda versi aset. --}}
 <script src="{{ $assetV('assets/js/sidebar.js') }}" defer></script>
 
 <script src="{{ $assetV('assets/js/ui.js') }}" defer></script>
 <script src="{{ $assetV('assets/js/presensi.js') }}" defer></script>
-{{-- Modul Face Recognition: hanya memuat pustaka + model saat benar-benar dibutuhkan (presensi karyawan dan form foto karyawan). --}}
 <script src="{{ $assetV('assets/js/face-verifier.js') }}" defer></script>
 <script src="{{ $assetV('assets/js/app.js') }}" defer></script>
-{{-- Alpine.js SEKARANG DISAJIKAN LOKAL (bukan dari CDN cdn.jsdelivr.net) memakai file
-     public/assets/js/alpinejs.min.js - salinan identik dari build resmi yang sebelumnya
-     dimuat dari CDN (npm alpinejs@3.17.4, dist/cdn.min.js). Sebelumnya, KALAU koneksi ke
-     cdn.jsdelivr.net gagal/diblokir (firewall kantor/kampus, ad-blocker, DNS bermasalah,
-     dsb), Alpine TIDAK PERNAH ter-load SAMA SEKALI - dan karena Alpine adalah satu-satunya
-     mesin di balik x-data/x-show/x-cloak/@click di SELURUH halaman (termasuk hal sesederhana
-     ikon mata show/hide password di halaman Login, yang x-data-nya inline dan tidak
-     bergantung pada sidebar.js/ui.js sama sekali), kegagalan itu membuat SEMUA fitur
-     interaktif mati total tanpa satu pun baris kode aplikasi yang sebenarnya salah - persis
-     gejala yang terjadi (submenu sidebar tidak merespons klik, ikon mata password hilang,
-     elemen x-cloak yang seharusnya tersembunyi malah tetap tampil). Menyajikannya dari server
-     sendiri menghilangkan sepenuhnya risiko itu, sekaligus mempercepat pemuatan halaman
-     (tidak perlu request tambahan ke domain luar). --}}
 <script src="{{ $assetV('assets/js/alpinejs.min.js') }}" defer></script>
 <link rel="stylesheet" href="{{ $assetV('assets/css/app.css') }}">
-{{-- Tailwind hasil build lokal (menggantikan Tailwind Play CDN); dimuat setelah app.css agar urutan cascade sama seperti sebelumnya. --}}
 <link rel="stylesheet" href="{{ $assetV('assets/css/tailwind.css') }}">
-{{-- Mendefinisikan ulang .h-app-sidebar di sini (bukan hanya di app.css) secara sengaja duplikat: blok
-     <style> inline ini SELALU ikut termuat bersama HTML halaman itu sendiri, sehingga aturan tinggi drawer
-     mobile ini tidak pernah bergantung pada file app.css eksternal berhasil ter-upload/ter-deploy bersamaan
-     dengan perubahan file ini. app.css di atas SUDAH memakai query string versi ($assetV, lihat komentar
-     di bagian atas <head>) sehingga risiko tersangkut cache lama sudah jauh berkurang, tapi duplikasi
-     inline ini tetap dipertahankan sebagai lapisan pengaman tambahan yang sama sekali tidak bergantung
-     pada file eksternal manapun berhasil dimuat.
-     Tanpa aturan tinggi ini, elemen <aside> yang position:fixed tanpa CSS height eksplisit hanya akan
-     setinggi kontennya sendiri (shrink-to-fit) alih-alih memenuhi layar, sehingga drawer terlihat berhenti
-     di tengah layar dengan area kosong/backdrop gelap di bawahnya - persis seperti yang terjadi ketika
-     aturan ini belum ikut ter-deploy. --}}
+{{-- Menyediakan gaya tinggi sidebar yang mengikuti tinggi layar. --}}
 <style>
+/* Menentukan tinggi sidebar mengikuti tinggi layar, dengan dukungan satuan dvh agar sesuai pada browser mobile. */
 .h-app-sidebar {
     height: 100vh;
     height: 100dvh;
 }
 </style>
-{{-- Menyediakan slot tambahan bagi halaman turunan untuk memuat CSS khusus halaman tersebut. --}}
+{{-- Menyediakan titik untuk menambahkan gaya tambahan dari halaman turunan. --}}
 @stack('styles')
 </head>
-{{-- Menentukan status awal grup menu sidebar (terbuka/tertutup) berdasarkan rute yang sedang aktif. --}}
+{{-- Menampilkan badan halaman dengan status sidebar (kelompok menu yang terbuka) yang ditentukan berdasarkan rute aktif. --}}
 <body class="text-on-surface bg-background"
       x-data="sidebarState({
         master: {{ request()->routeIs(['karyawan.*', 'jabatan.*', 'shift.*']) ? 'true' : 'false' }},
@@ -84,25 +51,17 @@
         pengaturan: {{ request()->routeIs(['setting.*']) ? 'true' : 'false' }},
       })">
 
-{{-- Menampilkan backdrop drawer sidebar pada tampilan mobile.
-     Menggunakan z-index yang sangat tinggi agar backdrop dan drawer selalu
-     tampil di atas komponen pihak ketiga yang memiliki z-index tinggi pada
-     area konten, misalnya peta Leaflet di halaman Setting Presensi >
-     Tentukan Lokasi yang memakai z-index hingga sekitar 700-1000. --}}
+{{-- Menampilkan lapisan gelap di belakang sidebar untuk menutup menu pada layar mobile. --}}
 <div x-show="mobileOpen" x-cloak @click="closeMobile()" x-transition.opacity class="fixed inset-0 bg-black/40 z-[9998] lg:hidden"></div>
 
-{{-- Menampilkan sidebar navigasi utama, dapat dilipat (collapsed) pada layar besar dan berupa drawer pada layar mobile.
-     Menggunakan h-app-sidebar (100dvh dengan fallback 100vh, lihat app.css) alih-alih h-screen (100vh) bawaan
-     Tailwind, agar tinggi drawer selalu pas dengan viewport yang benar-benar terlihat di browser mobile
-     (address bar tidak ikut dihitung sebagai area tersembunyi), sehingga footer Profile/Logout di bagian
-     bawah selalu terlihat dan tidak pernah terdorong ke luar layar. --}}
+{{-- Menampilkan sidebar navigasi yang dapat diciutkan pada desktop dan dibuka-tutup pada layar mobile. --}}
 <aside class="fixed left-0 top-0 h-app-sidebar flex flex-col py-6 border-r border-outline-variant/30 bg-surface-container-lowest z-[9999] transition-all duration-200 w-[260px]"
        :class="[
             collapsed ? 'lg:w-sidebar_width_collapsed' : 'lg:w-sidebar_width',
             mobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0',
        ]">
 
-    {{-- Menampilkan logo aplikasi beserta tombol untuk melipat/menutup sidebar. --}}
+    {{-- Menampilkan tombol buka/tutup sidebar dan logo aplikasi pada bagian atas sidebar. --}}
     <div class="flex items-center gap-3 px-4 mb-8 shrink-0" :class="collapsed ? 'justify-center' : ''">
         <button @click="toggleSidebar()" class="hidden lg:flex w-9 h-9 shrink-0 items-center justify-center rounded-lg text-secondary hover:bg-surface-container-low transition-all" :class="collapsed ? 'mx-auto' : ''" title="Buka/tutup menu">
             <span class="material-symbols-outlined">menu</span>
@@ -115,20 +74,22 @@
         </button>
     </div>
 
+    {{-- Menampilkan daftar menu navigasi sesuai role pengguna. --}}
     <nav class="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
         <div class="space-y-1 px-2">
+            {{-- Menyiapkan fungsi penentu status aktif menu dan role pengguna yang sedang login. --}}
             @php
-                // Menentukan status aktif tautan menu berdasarkan nama rute saat
-                // ini, kelas tampilan tautan sesuai status aktifnya, dan role
-                // pengguna yang sedang login untuk membatasi menu yang tampil.
+                // Menentukan status aktif tautan menu berdasarkan nama rute yang sedang dibuka.
                 $isActive = fn (string $pattern) => request()->routeIs($pattern);
+                // Menentukan kelas tampilan tautan menu sesuai status aktifnya.
                 $linkClasses = fn (bool $active) => $active
                     ? 'flex items-center gap-3 rounded-lg text-primary bg-primary/10 px-3 py-2.5 font-semibold transition-all'
                     : 'flex items-center gap-3 rounded-lg text-secondary px-3 py-2.5 opacity-80 hover:bg-surface-container-low transition-all';
+                // Mengambil role pengguna yang sedang login dari sesi untuk membatasi menu yang tampil.
                 $role = session('auth_user')['role'];
             @endphp
 
-            {{-- Membatasi tampilan menu Dashboard berdasarkan role admin; karyawan langsung diarahkan ke menu Presensi. --}}
+            {{-- Membatasi tampilan menu Dashboard hanya untuk admin. --}}
             @if($role === 'admin')
             <a href="{{ route('dashboard') }}" class="{{ $linkClasses($isActive('dashboard')) }}" :class="(collapsed && !mobileOpen) ? 'justify-center' : ''" title="Dashboard">
                 <span class="material-symbols-outlined shrink-0">dashboard</span>
@@ -136,7 +97,7 @@
             </a>
             @endif
 
-            {{-- Membatasi tampilan menu Master Data (Data Karyawan, Jabatan, Shift) berdasarkan role admin. --}}
+            {{-- Membatasi tampilan kelompok menu Master Data (Data Karyawan, Jabatan, dan Shift) hanya untuk admin. --}}
             @if($role === 'admin')
             <div>
                 <button @click="toggleGroup('master')" class="w-full {{ $linkClasses($isActive('karyawan.*') || $isActive('jabatan.*') || $isActive('shift.*')) }}" :class="(collapsed && !mobileOpen) ? 'justify-center' : 'justify-between'" title="Master Data">
@@ -154,9 +115,8 @@
             </div>
             @endif
 
-            {{-- Mengarahkan tampilan menu Presensi ke struktur berbeda sesuai role pengguna. --}}
+            {{-- Membatasi tampilan kelompok menu Presensi (Hari Libur, Pengajuan, dan Riwayat Presensi) hanya untuk admin. --}}
             @if($role === 'admin')
-                {{-- Menampilkan submenu Presensi (Hari Libur, Pengajuan, Riwayat Presensi) untuk role admin. --}}
                 <div>
                     <button @click="toggleGroup('presensi')" class="w-full {{ $linkClasses($isActive('presensi.*') || $isActive('izin.*') || $isActive('hari-libur.*')) }}" :class="(collapsed && !mobileOpen) ? 'justify-center' : 'justify-between'" title="Presensi">
                         <span class="flex items-center gap-3">
@@ -172,7 +132,7 @@
                     </div>
                 </div>
             @else
-                {{-- Menampilkan menu Presensi berupa tiga tautan datar tanpa submenu untuk role karyawan. --}}
+                {{-- Menampilkan menu Presensi Hari Ini, Pengajuan, dan Riwayat Presensi untuk karyawan. --}}
                 <a href="{{ route('presensi.index') }}" class="{{ $linkClasses($isActive('presensi.index')) }}" :class="(collapsed && !mobileOpen) ? 'justify-center' : ''" title="Presensi Hari Ini">
                     <span class="material-symbols-outlined shrink-0">how_to_reg</span>
                     <span class="font-label-md text-label-md whitespace-nowrap" x-show="!collapsed || mobileOpen" x-cloak>Presensi Hari Ini</span>
@@ -187,7 +147,7 @@
                 </a>
             @endif
 
-            {{-- Membatasi tampilan menu Laporan/Rekap Presensi berdasarkan role admin. --}}
+            {{-- Membatasi tampilan menu Rekap Presensi hanya untuk admin. --}}
             @if($role === 'admin')
             <a href="{{ route('laporan.rekap') }}" class="{{ $linkClasses($isActive('laporan.*')) }}" :class="(collapsed && !mobileOpen) ? 'justify-center' : ''" title="Laporan">
                 <span class="material-symbols-outlined shrink-0">bar_chart</span>
@@ -195,7 +155,7 @@
             </a>
             @endif
 
-            {{-- Membatasi tampilan menu Setting berdasarkan role admin. --}}
+            {{-- Membatasi tampilan menu Setting hanya untuk admin. --}}
             @if ($role === 'admin')
                 <a href="{{ route('setting.edit') }}" class="{{ $linkClasses($isActive('setting.*')) }}" :class="(collapsed && !mobileOpen) ? 'justify-center' : ''" title="Setting">
                     <span class="material-symbols-outlined shrink-0">settings</span>
@@ -205,13 +165,13 @@
         </div>
     </nav>
 
-    {{-- Menampilkan tautan ke halaman Profile beserta tombol Logout di bagian bawah sidebar. --}}
+    {{-- Menampilkan menu Profile dan tombol Logout pada bagian bawah sidebar. --}}
     <div class="mt-auto shrink-0 px-2 pt-4 space-y-1 border-t border-outline-variant/20">
         <a href="{{ route('profil.show') }}" class="flex items-center gap-3 text-secondary px-3 py-2.5 rounded-lg opacity-80 hover:bg-surface-container-low transition-all" :class="(collapsed && !mobileOpen) ? 'justify-center' : ''" title="Profile">
             <span class="material-symbols-outlined shrink-0">person</span>
             <span class="font-label-md text-label-md whitespace-nowrap" x-show="!collapsed || mobileOpen" x-cloak>Profile</span>
         </a>
-        {{-- Mengarahkan pengguna keluar dari aplikasi melalui proses logout. --}}
+        {{-- Menampilkan tombol/aksi untuk keluar dari sistem melalui permintaan logout. --}}
         <form method="POST" action="{{ route('logout') }}">
             @csrf
             <button type="submit" class="w-full flex items-center gap-3 text-error px-3 py-2.5 rounded-lg opacity-90 hover:bg-error-container/40 transition-all" :class="(collapsed && !mobileOpen) ? 'justify-center' : ''" title="Logout">
@@ -222,41 +182,24 @@
     </div>
 </aside>
 
-{{-- Menampilkan area konten utama beserta header atas dan footer aplikasi.
-     Menggunakan flex flex-col (bukan sekadar block) agar <header> di bawah ini, walau
-     position-nya sticky, tetap ikut dihitung dalam alur normal dokumen oleh flexbox,
-     sehingga ruang yang disediakan untuk header SELALU sama dengan tinggi asli
-     elemennya - lihat penjelasan lengkap pada komentar di <header>. --}}
+{{-- Menampilkan area utama halaman dengan lebar yang menyesuaikan status sidebar. --}}
 <main class="min-h-screen flex flex-col transition-all duration-200 ml-0" :class="collapsed ? 'lg:ml-sidebar_width_collapsed' : 'lg:ml-sidebar_width'">
-    {{-- Menampilkan header berisi tombol buka menu (mobile), tanggal hari ini, dan informasi akun yang sedang login.
-         SENGAJA memakai `sticky top-0`, BUKAN `fixed`. Sebelumnya header memakai `fixed` (dikeluarkan
-         dari alur dokumen) dan konten di bawahnya "dipaksa" turun memakai margin angka tetap (mt-24)
-         yang hanya menerka-nerka tinggi header (h-16 = 64px). Angka tebakan itu gampang meleset -
-         misalnya saat nama/role pengguna yang panjang atau ukuran font browser yang diperbesar membuat
-         header sesungguhnya lebih tinggi dari h-16 - dan begitu meleset, header (yang fixed, tidak
-         didorong siapa pun) akan menimpa/menutupi bagian atas konten halaman.
-         Dengan `sticky` di dalam <main> yang flex-col, header tetap mengambang di atas layar saat
-         discroll (perilaku sama seperti fixed), TAPI ruang untuknya tetap dihitung otomatis oleh
-         browser sesuai tinggi asli elemen - bukan angka tebakan - sehingga konten tidak akan pernah
-         tertimpa berapa pun tinggi header itu berubah nantinya. Sebagai konsekuensinya, header kini
-         otomatis mengikuti lebar <main> (yang sudah punya margin-left sesuai lebar sidebar di atas),
-         sehingga kelas lebar/offset kiri yang sebelumnya harus disinkronkan manual dengan status
-         collapsed sidebar (margin/lebar sidebar yang dihitung dengan calc, dst) tidak diperlukan lagi. --}}
+    {{-- Menampilkan header berisi tombol menu mobile, tanggal hari ini, serta foto, nama, dan role pengguna. --}}
     <header class="sticky top-0 h-16 shrink-0 w-full bg-surface-container-lowest z-30 border-b border-outline-variant/30 shadow-sm transition-all duration-200">
         <div class="flex items-center justify-between w-full px-4 lg:px-container_padding h-full gap-3">
             <button @click="openMobile()" class="lg:hidden shrink-0 w-9 h-9 flex items-center justify-center rounded-lg text-secondary hover:bg-surface-container-high transition-all" title="Buka menu">
                 <span class="material-symbols-outlined">menu</span>
             </button>
-            {{-- Menampilkan tanggal hari ini dalam format lengkap berbahasa Indonesia. --}}
+            {{-- Menampilkan tanggal hari ini dalam format bahasa Indonesia. --}}
             <div class="flex-1 flex items-center gap-2" x-data="{ now: '' }" x-init="now = new Date().toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })">
                 <span class="material-symbols-outlined text-primary text-[20px]">calendar_today</span>
                 <span class="font-label-md text-label-md text-on-surface-variant hidden sm:inline" x-text="now"></span>
             </div>
-            {{-- Menampilkan nama dan role pengguna yang sedang login sekaligus sebagai tautan ke halaman Profile. --}}
+            {{-- Mengarahkan pengguna ke halaman profil melalui foto dan nama pada header. --}}
             <div class="flex items-center gap-3">
                 <a href="{{ route('profil.show') }}" class="flex items-center gap-2">
                     <div class="w-8 h-8 rounded-full bg-secondary-container overflow-hidden border border-outline-variant flex items-center justify-center">
-                        {{-- Menampilkan foto karyawan (diunggah admin) pada ikon profil di header untuk role karyawan; selain itu ikon orang. --}}
+                        {{-- Menampilkan foto profil pengguna, atau ikon bawaan ketika foto belum tersedia. --}}
                         @if($fotoHeader = \App\Support\FotoProfil::url())
                             <img src="{{ $fotoHeader }}" alt="Foto profil" class="w-full h-full object-cover">
                         @else
@@ -272,24 +215,20 @@
         </div>
     </header>
 
-    {{-- Menampilkan konten halaman spesifik yang menggunakan layout ini.
-         mt-6 di sini murni jarak visual (napas) antara header dan konten, BUKAN kompensasi
-         tinggi header seperti mt-24 sebelumnya - ruang untuk header sendiri sudah otomatis
-         disediakan oleh flexbox (lihat komentar pada <header> di atas), jadi nilai ini aman
-         diubah bebas tanpa risiko konten jadi tertimpa header. --}}
+    {{-- Menampilkan konten halaman turunan pada area utama. --}}
     <div class="flex-1 w-full pb-6 px-4 lg:px-container_padding max-w-[1600px] mx-auto space-y-card_gap mt-6">
         @yield('content')
     </div>
 
-    {{-- Menampilkan keterangan hak cipta aplikasi. --}}
+    {{-- Menampilkan footer hak cipta aplikasi. --}}
     <footer class="text-center text-caption text-on-surface-variant/50 py-6">
         &copy; {{ now()->year }} KlikHadir. All rights reserved.
     </footer>
 </main>
 
-{{-- Menampilkan komponen notifikasi toast pada seluruh halaman yang menggunakan layout ini. --}}
+{{-- Menampilkan komponen toast untuk pesan sukses atau error dari sesi. --}}
 @include('components.toast')
-{{-- Menyediakan slot tambahan bagi halaman turunan untuk memuat skrip JavaScript khusus halaman tersebut. --}}
+{{-- Menyediakan titik untuk menambahkan skrip tambahan dari halaman turunan. --}}
 @stack('scripts')
 </body>
 </html>

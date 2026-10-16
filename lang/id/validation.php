@@ -1,28 +1,10 @@
 <?php
 
-// PERBAIKAN (analisa black box BB-10): sebelumnya file ini tidak ada, jadi
-// rule bawaan Laravel yang tidak diberi pesan kustom di masing-masing
-// controller (mis. 'unique', 'required', 'min') menampilkan pesan default
-// Bahasa Inggris - tidak konsisten dengan seluruh UI aplikasi yang
-// berbahasa Indonesia. config/app.php sudah mengatur 'locale' => 'id',
-// tapi tanpa file terjemahan ini Laravel otomatis jatuh ke
-// 'fallback_locale' => 'en' untuk setiap rule yang belum diterjemahkan.
-// Dengan file ini terpasang di lang/id/validation.php, SEMUA pesan
-// validasi bawaan (termasuk field yang belum diberi pesan kustom di
-// controller) otomatis berbahasa Indonesia.
 
+// Digunakan untuk menyediakan terjemahan pesan validasi bahasa Indonesia sehingga seluruh aturan validasi Laravel menampilkan pesan berbahasa Indonesia yang konsisten dengan tampilan aplikasi.
 return [
-    /*
-    |--------------------------------------------------------------------------
-    | Baris Bahasa Validasi
-    |--------------------------------------------------------------------------
-    |
-    | Baris berikut berisi pesan error default yang dipakai oleh kelas
-    | validator. Sebagian rule memiliki beberapa versi seperti rule ukuran.
-    | Anda bebas menyesuaikan pesan-pesan ini sesuai kebutuhan aplikasi.
-    |
-    */
 
+    // Menyediakan pesan validasi bawaan Laravel untuk setiap aturan; placeholder seperti :attribute, :min, :max, dan :date akan diganti otomatis saat pesan ditampilkan.
     'accepted' => ':attribute harus disetujui.',
     'accepted_if' => ':attribute harus disetujui ketika :other adalah :value.',
     'active_url' => ':attribute bukan URL yang valid.',
@@ -35,6 +17,7 @@ return [
     'ascii' => ':attribute hanya boleh berisi karakter alfanumerik satu byte dan simbol.',
     'before' => ':attribute harus tanggal sebelum :date.',
     'before_or_equal' => ':attribute harus tanggal sebelum atau sama dengan :date.',
+    // Menyediakan pesan berdasarkan tipe nilai (array, file, numeric, atau string) untuk aturan yang bergantung pada tipe data, seperti between, gt, gte, lt, lte, max, min, dan size.
     'between' => [
         'array' => ':attribute harus memiliki antara :min - :max item.',
         'file' => ':attribute harus antara :min - :max kilobyte.',
@@ -122,6 +105,7 @@ return [
     'not_in' => ':attribute yang dipilih tidak valid.',
     'not_regex' => 'Format :attribute tidak valid.',
     'numeric' => ':attribute harus berupa angka.',
+    // Menyediakan pesan untuk aturan kekuatan password: huruf, kombinasi huruf besar dan kecil, angka, simbol, dan pengecekan kebocoran data.
     'password' => [
         'letters' => ':attribute harus memiliki minimal satu huruf.',
         'mixed' => ':attribute harus memiliki minimal satu huruf besar dan satu huruf kecil.',
@@ -161,31 +145,12 @@ return [
     'ulid' => ':attribute harus berupa ULID yang valid.',
     'uuid' => ':attribute harus berupa UUID yang valid.',
 
-    /*
-    |--------------------------------------------------------------------------
-    | Baris Bahasa Validasi Kustom
-    |--------------------------------------------------------------------------
-    |
-    | Di sini Anda dapat menentukan pesan validasi kustom untuk atribut
-    | menggunakan konvensi "atribut.aturan" untuk menamai baris. Ini
-    | mempermudah pengaturan pesan spesifik untuk aturan atribut yang
-    | diberikan.
-    |
-    */
 
+    // Menyediakan pesan kustom per atribut dan aturan; dikosongkan karena pesan kustom ditentukan langsung pada masing-masing controller.
     'custom' => [],
 
-    /*
-    |--------------------------------------------------------------------------
-    | Nama Atribut Kustom
-    |--------------------------------------------------------------------------
-    |
-    | Baris berikut dipakai untuk mengganti placeholder :attribute dengan
-    | sesuatu yang lebih ramah baca, seperti "Alamat E-Mail" dibanding
-    | "email". Ini membantu membuat pesan menjadi lebih ekspresif.
-    |
-    */
 
+    // Menyediakan nama atribut yang mudah dibaca pengguna agar pesan validasi menampilkan label bahasa Indonesia, bukan nama kolom atau field pada form.
     'attributes' => [
         'nama' => 'nama',
         'username' => 'username',

@@ -4,30 +4,25 @@ use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\Schema;
 
-/**
- * Menambahkan soft delete (kolom deleted_at) pada tabel hari_libur.
- *
- * Dua alasan fitur ini dibutuhkan:
- * 1. Supaya saat admin menambahkan hari libur baru pada tanggal yang pernah
- *    dipakai lalu dihapus, sistem masih bisa mendeteksi riwayat tsb dan
- *    menampilkan informasinya.
- * 2. Supaya Rekap Presensi bulan yang sudah berlalu tetap menampilkan tanggal
- *    tsb sebagai "Libur" walau data Hari Libur yang menandainya kemudian
- *    terhapus (disengaja maupun tidak sengaja), karena rekap akan tetap
- *    menyertakan data yang sudah di-soft-delete.
- */
+// Digunakan untuk menambahkan fitur penghapusan lunak (soft delete) pada tabel hari_libur agar data yang dihapus masih tersimpan sebagai riwayat.
 return new class extends Migration
 {
+    // Menambahkan kolom deleted_at pada tabel hari_libur ketika migrasi dijalankan.
     public function up(): void
     {
+        // Memperbarui struktur tabel hari_libur dengan kolom tambahan.
         Schema::table('hari_libur', function (Blueprint $table) {
+            // Menambahkan kolom deleted_at sebagai penanda data yang dihapus secara lunak, setelah kolom created_at.
             $table->softDeletes()->after('created_at');
         });
     }
 
+    // Menghapus kolom deleted_at dari tabel hari_libur ketika migrasi dibatalkan.
     public function down(): void
     {
+        // Memperbarui struktur tabel hari_libur dengan menghapus kolom tambahan.
         Schema::table('hari_libur', function (Blueprint $table) {
+            // Menghapus kolom penanda penghapusan lunak.
             $table->dropSoftDeletes();
         });
     }
