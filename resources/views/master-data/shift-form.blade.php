@@ -75,7 +75,7 @@
         <label class="block text-body-md font-semibold mb-1.5">Toleransi Keterlambatan (Menit)</label>
         <input type="number" name="toleransi" min="0" max="60" placeholder="Opsional, kosongkan = 0" value="{{ old('toleransi', $item?->toleransi) }}"
             class="w-full px-4 py-2.5 rounded-lg border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus @error('toleransi') border-error @enderror">
-        <p class="text-caption text-on-surface-variant mt-1">Batas menit setelah jam masuk (0-60 menit). Kosong atau 0 berarti keterlambatan tidak dicek: karyawan yang masuk selama jendela presensi selalu berstatus Hadir.</p>
+        <p class="text-caption text-on-surface-variant mt-1">Batas menit setelah jam masuk (0-60 menit)</p>
         @error('toleransi')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
     </div>
 
