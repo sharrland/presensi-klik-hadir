@@ -684,26 +684,16 @@ class PresensiController extends Controller
         ));
     }
 
-    // Menentukan target jam pulang efektif: jam selesai lembur yang disetujui apabila lebih akhir dari jam pulang shift.
-    private function jamPulangTargetEfektif(Presensi $presensi, Carbon $jamPulangTarget): Carbon
-    {
-        $jamSelesaiLembur = $this->presensiService->jamSelesaiLemburDisetujuiUntuk($presensi);
-
-        return ($jamSelesaiLembur && $jamSelesaiLembur->greaterThan($jamPulangTarget))
-            ? $jamSelesaiLembur
-            : $jamPulangTarget;
-    }
-
     // Menyusun keterangan otomatis presensi sebagai bahan pencarian, dengan memprioritaskan keterangan manual.
     private function keteranganOtomatisUntukPencarian(Presensi $presensi, ?Izin $izinJamPrefetched): ?string
     {
         $jamMasukTarget = $presensi->jadwal_masuk ?? $this->presensiService->jadwal($presensi->shift, $presensi->tanggal)['jam_masuk_target'];
         $jamPulangTarget = $presensi->jadwal_pulang ?? $this->presensiService->jadwal($presensi->shift, $presensi->tanggal)['jam_pulang_target'];
-        $jamPulangTarget = $this->jamPulangTargetEfektif($presensi, $jamPulangTarget);
+        $jamPulangTarget = $this->presensiService->jamPulangTargetEfektif($presensi, $jamPulangTarget);
 
         ['sedang_berlangsung' => $sedangBerlangsung] = $this->presensiService->statusTampilan($presensi);
 
-        $keteranganOtomatis = $this->keteranganPresensiOtomatis($presensi, $jamMasukTarget, $jamPulangTarget, $sedangBerlangsung, $izinJamPrefetched);
+        $keteranganOtomatis = $this->presensiService->keteranganPresensiOtomatis($presensi, $jamMasukTarget, $jamPulangTarget, $sedangBerlangsung, $izinJamPrefetched);
 
         return $presensi->keterangan ?: $keteranganOtomatis;
     }
@@ -748,7 +738,7 @@ class PresensiController extends Controller
         if (! $isIzinPenuh) {
             $jamMasukTarget = $presensi->jadwal_masuk ?? $this->presensiService->jadwal($presensi->shift, $presensi->tanggal)['jam_masuk_target'];
             $jamPulangTarget = $presensi->jadwal_pulang ?? $this->presensiService->jadwal($presensi->shift, $presensi->tanggal)['jam_pulang_target'];
-            $jamPulangTarget = $this->jamPulangTargetEfektif($presensi, $jamPulangTarget);
+            $jamPulangTarget = $this->presensiService->jamPulangTargetEfektif($presensi, $jamPulangTarget);
 
             ['status' => $statusTampilan, 'sedang_berlangsung' => $sedangBerlangsung] = $this->presensiService->statusTampilan($presensi);
 
@@ -764,9 +754,9 @@ class PresensiController extends Controller
             // Mengosongkan status dan memakai keterangan izin per jam apabila izin sebagian hari belum tiba; selain itu keterangan disusun otomatis.
             if ($isIzinJamSebagianHari && $presensi->tanggal->isFuture()) {
                 $statusTampilan = null;
-                $keteranganOtomatis = $this->kalimatIzinJam($izinJam);
+                $keteranganOtomatis = $this->presensiService->kalimatIzinJam($izinJam);
             } else {
-                $keteranganOtomatis = $this->keteranganPresensiOtomatis($presensi, $jamMasukTarget, $jamPulangTarget, $sedangBerlangsung, $izinJam);
+                $keteranganOtomatis = $this->presensiService->keteranganPresensiOtomatis($presensi, $jamMasukTarget, $jamPulangTarget, $sedangBerlangsung, $izinJam);
             }
             // Menyusun keterangan lembur otomatis untuk presensi tersebut.
             $keteranganLembur = $this->keteranganLemburOtomatis($presensi, $sedangBerlangsung);
@@ -965,62 +955,6 @@ class PresensiController extends Controller
         return $detail['keteranganOtomatis'] ?? "Status diubah menjadi {$status} lewat Koreksi Presensi.";
     }
 
-    // Menyusun keterangan otomatis presensi berdasarkan jam masuk, jam pulang, jadwal shift, dan izin per jam.
-    private function keteranganPresensiOtomatis(Presensi $presensi, Carbon $jamMasukTarget, Carbon $jamPulangTarget, bool $sedangBerlangsung, ?Izin $izinJam = null): string
-    {
-        // Menyusun bagian keterangan jam masuk.
-        $bagianMasuk = $this->bagianKeteranganMasuk($presensi, $jamMasukTarget);
-
-        // Menangani presensi yang masih berlangsung dengan hanya menampilkan keterangan masuk.
-        if ($sedangBerlangsung) {
-            return $this->tambahkanKalimatIzinJam("{$bagianMasuk}.", $izinJam);
-        }
-
-        // Menangani kondisi ketika tidak ada presensi masuk maupun pulang.
-        if (! $presensi->jam_masuk && ! $presensi->jam_pulang) {
-            return $this->tambahkanKalimatIzinJam('Tidak presensi.', $izinJam);
-        }
-
-        // Menangani kondisi ketika presensi masuk normal namun tidak ada presensi pulang.
-        if (! $presensi->jam_pulang && $this->masukNormal($presensi, $jamMasukTarget)) {
-            return $this->tambahkanKalimatIzinJam('Tidak Presensi Pulang.', $izinJam);
-        }
-
-        $bagianPulang = $this->bagianKeteranganPulang($presensi, $jamPulangTarget);
-
-        // Menangani kondisi ketika presensi pulang normal namun tidak ada presensi masuk.
-        if (! $presensi->jam_masuk && $this->pulangNormal($presensi, $jamPulangTarget)) {
-            return $this->tambahkanKalimatIzinJam('Tidak Presensi Masuk.', $izinJam);
-        }
-
-        // Menangani kondisi ketika presensi masuk dan pulang sama-sama normal (tepat waktu).
-        if ($this->masukNormal($presensi, $jamMasukTarget) && $this->pulangNormal($presensi, $jamPulangTarget)) {
-            return $this->tambahkanKalimatIzinJam('Tepat waktu.', $izinJam);
-        }
-
-        // Menampilkan keterangan masuk saja apabila presensi pulang normal.
-        if ($presensi->jam_pulang && $this->pulangNormal($presensi, $jamPulangTarget)) {
-            return $this->tambahkanKalimatIzinJam("{$bagianMasuk}.", $izinJam);
-        }
-
-        // Menampilkan keterangan masuk dan pulang apabila terdapat ketidaksesuaian pada keduanya.
-        return $this->tambahkanKalimatIzinJam("{$bagianMasuk}, {$bagianPulang}.", $izinJam);
-    }
-
-    // Menentukan apakah presensi masuk normal, yaitu tidak lebih awal dari jadwal dan tidak terlambat.
-    private function masukNormal(Presensi $presensi, Carbon $jamMasukTarget): bool
-    {
-        return $presensi->jam_masuk
-            && ! $presensi->jam_masuk->lessThan($jamMasukTarget)
-            && $presensi->menit_terlambat <= 0;
-    }
-
-    // Menentukan apakah presensi pulang normal, yaitu tidak lebih awal dari jadwal pulang.
-    private function pulangNormal(Presensi $presensi, Carbon $jamPulangTarget): bool
-    {
-        return $presensi->jam_pulang && ! $presensi->jam_pulang->lessThan($jamPulangTarget);
-    }
-
     // Mengambil pengajuan izin atau sakit per jam yang disetujui pada tanggal presensi.
     private function izinJamDisetujuiUntuk(Presensi $presensi): ?Izin
     {
@@ -1031,64 +965,6 @@ class PresensiController extends Controller
             ->whereDate('tanggal_mulai', $presensi->tanggal)
             ->latest('id_izin')
             ->first();
-    }
-
-    // Menyusun kalimat keterangan izin per jam berupa rentang jam, atau alasan apabila rentang jam tidak tersedia.
-    private function kalimatIzinJam(Izin $izinJam): string
-    {
-        $rentang = $izinJam->rentangJam();
-
-        return $rentang
-            ? "{$izinJam->jenis} mulai dari {$rentang['mulai']} WIB sampai {$rentang['selesai']} WIB"
-            : "{$izinJam->jenis}: " . ($izinJam->alasan ?: 'tidak ada alasan yang dicantumkan');
-    }
-
-    // Menambahkan kalimat izin per jam pada keterangan dasar apabila terdapat izin per jam.
-    private function tambahkanKalimatIzinJam(string $kalimatDasar, ?Izin $izinJam): string
-    {
-        if (! $izinJam) {
-            return $kalimatDasar;
-        }
-
-        return "{$kalimatDasar}\n{$this->kalimatIzinJam($izinJam)}";
-    }
-
-    // Menyusun bagian keterangan masuk: tidak presensi, masuk lebih awal, terlambat, atau tepat waktu.
-    private function bagianKeteranganMasuk(Presensi $presensi, Carbon $jamMasukTarget): string
-    {
-        if (! $presensi->jam_masuk) {
-            return 'Tidak presensi masuk';
-        }
-
-        // Menghitung menit masuk lebih awal dari jadwal masuk.
-        $menitLebihAwal = $presensi->jam_masuk->lessThan($jamMasukTarget)
-            ? $presensi->jam_masuk->diffInMinutes($jamMasukTarget) : 0;
-        if ($menitLebihAwal > 0) {
-            return "Masuk lebih awal {$menitLebihAwal} menit";
-        }
-
-        if ($presensi->menit_terlambat > 0) {
-            return "Terlambat {$presensi->menit_terlambat} menit";
-        }
-
-        return 'Masuk tepat waktu';
-    }
-
-    // Menyusun bagian keterangan pulang: tidak presensi, pulang lebih awal, atau jam pulang.
-    private function bagianKeteranganPulang(Presensi $presensi, Carbon $jamPulangTarget): string
-    {
-        if (! $presensi->jam_pulang) {
-            return 'Tidak presensi pulang';
-        }
-
-        // Menghitung menit pulang lebih awal dari jadwal pulang.
-        $menitPulangLebihAwal = $presensi->jam_pulang->lessThan($jamPulangTarget)
-            ? $presensi->jam_pulang->diffInMinutes($jamPulangTarget) : 0;
-        if ($menitPulangLebihAwal > 0) {
-            return "Pulang lebih awal {$menitPulangLebihAwal} menit";
-        }
-
-        return "Pulang pukul {$presensi->jam_pulang->format('H:i')} WIB";
     }
 
     // Menyusun keterangan lembur otomatis berdasarkan pengajuan lembur yang disetujui pada tanggal presensi.

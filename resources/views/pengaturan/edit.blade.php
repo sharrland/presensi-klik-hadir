@@ -1,6 +1,6 @@
 {{-- Menampilkan halaman Setting Presensi untuk admin, berisi pengaturan foto selfi dan radius lokasi presensi, serta pemberian izin akses galeri sementara bagi karyawan. --}}
 @extends('layouts.app')
-@section('title', 'Setting Presensi')
+@section('title', 'Pengaturan Presensi')
 
 @push('styles')
 {{-- Memuat gaya tampilan (CSS) pustaka Leaflet yang disajikan lokal agar peta interaktif pada halaman ini tampil dengan benar. --}}
@@ -9,11 +9,11 @@
 
 @section('content')
 {{-- Menampilkan judul dan subjudul halaman Setting Presensi. --}}
-<x-page-header title="Setting" subtitle="Atur bagaimana karyawan melakukan presensi." />
+<x-page-header title="Pengaturan" subtitle="Atur bagaimana karyawan melakukan presensi." />
 
 {{-- Menampilkan card Setting Presensi yang berisi form pengaturan foto selfi, radius lokasi, dan titik lokasi presensi. --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8">
-    <p class="font-bold text-lg mb-1">Setting Presensi</p>
+    <p class="font-bold text-lg mb-1">Pengaturan Presensi</p>
     {{-- Menampilkan subjudul card dengan jarak bawah (mb-6) yang sengaja dilebihkan dari card lain agar baris pertama (foto selfi, radius lokasi, jarak radius) tidak terlihat mepet. --}}
     <p class="text-caption text-on-surface-variant mb-6">Kelola pengaturan dan ketentuan presensi karyawan.</p>
 
@@ -84,7 +84,7 @@
 
         {{-- Menampilkan tombol aksi untuk mengirim pengaturan presensi, diletakkan di sisi kanan card. --}}
         <div class="mt-6 flex justify-end">
-            <button type="submit" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Submit</button>
+            <button type="submit" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Simpan</button>
         </div>
     </form>
 </div>

@@ -242,7 +242,7 @@
                             <td rowspan="2">
                                 <span class="badge" style="background:{{ $row['status_bg'] ?? '#eee' }}; color:{{ $row['status_text'] ?? '#333' }};">{{ $row['status_label'] }}</span>
                             </td>
-                            <td rowspan="2">{{ $row['keterangan'] ?: '-' }}</td>
+                            <td rowspan="2">{!! nl2br(e($row['keterangan'] ?: '-')) !!}</td>
                         @endif
                     </tr>
                 @endforeach

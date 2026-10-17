@@ -79,11 +79,11 @@
                         // Menentukan hak keputusan berdasarkan kondisi: admin memutuskan izin, sakit, dan cuti milik karyawan, sedangkan karyawan memutuskan lembur dari admin.
                         $bisaMemutuskan = $item->status === 'Menunggu'
                             && (($role === 'admin' && $item->jenis !== 'Lembur') || ($role === 'karyawan' && $item->jenis === 'Lembur'));
-                        // Menentukan apakah lembur berstatus Menunggu sudah melewati batas waktu persetujuan 24 jam dari tanggal kejadian.
-                        $lemburKedaluwarsa = $item->jenis === 'Lembur' && $item->status === 'Menunggu' && $item->lemburKedaluwarsaUntukDisetujui();
-                        // Menentukan tombol Tolak selalu tersedia bagi pemutus, sedangkan tombol Setujui disembunyikan pada lembur yang sudah kedaluwarsa karena akan ditolak oleh backend.
+                        // Menentukan apakah pengajuan berstatus Menunggu sudah melewati tanggal pengajuan: lembur melewati batas 24 jam dari tanggal kejadian, sedangkan izin, sakit, dan cuti melewati tanggal selesai dengan karyawan yang sudah tercatat hadir.
+                        $terlewati = $bisaMemutuskan && $item->terlewatiUntukDisetujui();
+                        // Menentukan tombol Tolak selalu tersedia bagi pemutus, sedangkan tombol Setujui disembunyikan pada pengajuan yang sudah melewati tanggal pengajuan karena akan ditolak oleh backend.
                         $bisaTolak = $bisaMemutuskan;
-                        $bisaSetujui = $bisaMemutuskan && ! $lemburKedaluwarsa;
+                        $bisaSetujui = $bisaMemutuskan && ! $terlewati;
                     @endphp
                     {{-- Menampilkan satu baris data pengajuan beserta nomor urut sesuai halaman. --}}
                     <tr class="hover:bg-surface-container-low/30">
@@ -117,7 +117,7 @@
                                 <a href="{{ route('izin.show', $item) }}" class="w-8 h-8 flex items-center justify-center rounded-lg border border-outline-variant text-secondary hover:bg-surface-container-low" title="Lihat Detail">
                                     <span class="material-symbols-outlined text-[18px]">visibility</span>
                                 </a>
-                                {{-- Menampilkan tombol/aksi untuk menyetujui pengajuan beserta konfirmasi, hanya ketika pengguna berhak dan pengajuan belum kedaluwarsa. --}}
+                                {{-- Menampilkan tombol/aksi untuk menyetujui pengajuan beserta konfirmasi, hanya ketika pengguna berhak dan pengajuan belum melewati tanggal pengajuan. --}}
                                 @if($bisaSetujui)
                                     <form method="POST" action="{{ route('izin.setujui', $item) }}" class="js-confirm-action"
                                         data-confirm-title="Setujui pengajuan ini?"
@@ -128,11 +128,6 @@
                                             <span class="material-symbols-outlined text-[18px]">check</span>
                                         </button>
                                     </form>
-                                @elseif($lemburKedaluwarsa)
-                                    {{-- Menampilkan ikon jam sebagai penanda ketika lembur sudah melewati 24 jam dari tanggal kejadian sehingga tidak dapat disetujui. --}}
-                                    <span class="w-8 h-8 flex items-center justify-center rounded-lg border border-outline-variant/50 text-on-surface-variant/40" title="Sudah melewati 24 jam dari tanggal kejadian, tidak bisa disetujui">
-                                        <span class="material-symbols-outlined text-[18px]">schedule</span>
-                                    </span>
                                 @endif
                                 {{-- Menampilkan tombol/aksi untuk menolak pengajuan beserta konfirmasi, hanya ketika pengguna berhak memutuskan. --}}
                                 @if($bisaTolak)

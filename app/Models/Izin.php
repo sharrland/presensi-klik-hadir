@@ -142,6 +142,29 @@ class Izin extends Model
         return Carbon::now()->greaterThan($batasWaktu);
     }
 
+    // Menentukan apakah pengajuan Izin/Sakit/Cuti ini sudah melewati tanggal pengajuan (tanggal selesai sebelum hari ini) dan karyawan sudah tercatat hadir (memiliki jam masuk) pada salah satu tanggal dalam rentang pengajuan.
+    // Pengajuan yang demikian tidak dapat lagi disetujui (lihat IzinController::setujui()), tetapi tetap dapat ditolak.
+    public function izinTerlewatiUntukDisetujui(): bool
+    {
+        if ($this->jenis === 'Lembur' || ! Carbon::today()->greaterThan($this->tanggal_selesai)) {
+            return false;
+        }
+
+        return Presensi::where('id_karyawan', $this->id_karyawan)
+            ->whereDate('tanggal', '>=', $this->tanggal_mulai->toDateString())
+            ->whereDate('tanggal', '<=', $this->tanggal_selesai->toDateString())
+            ->whereNotNull('jam_masuk')
+            ->exists();
+    }
+
+    // Menentukan apakah pengajuan sudah melewati tanggal pengajuannya sehingga tidak dapat disetujui lagi, dengan aturan Lembur atau Izin/Sakit/Cuti sesuai jenis pengajuan.
+    public function terlewatiUntukDisetujui(): bool
+    {
+        return $this->jenis === 'Lembur'
+            ? $this->lemburKedaluwarsaUntukDisetujui()
+            : $this->izinTerlewatiUntukDisetujui();
+    }
+
     // Menghitung rentang jam lembur yang berlaku untuk pengajuan ini. Satu-satunya sumber rentang adalah input manual jam_mulai dan jam_selesai yang wajib diisi saat pengajuan dibuat atau diubah (lihat IzinController::storeLembur() dan updateLembur()).
     // Nilai null terjadi pada pengajuan bukan Lembur, atau pada data lama dari sebelum kewajiban input manual berlaku.
     public function rentangLembur(): ?array

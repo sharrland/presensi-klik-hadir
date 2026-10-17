@@ -6,10 +6,35 @@
 {{-- Menampilkan judul halaman beserta navigasi breadcrumb untuk detail pengajuan. --}}
 <x-page-header title="Detail Pengajuan {{ $item->jenis }}" subtitle="Rincian data pengajuan yang diajukan"
     :breadcrumb="[['label' => 'Presensi'], ['label' => 'Pengajuan', 'url' => route('izin.index')], ['label' => 'Detail']]">
-    {{-- Membatasi tampilan tombol hapus dan edit hanya untuk pemilik pengajuan yang masih berstatus Menunggu. --}}
-    @if($item->status === 'Menunggu' && $isPemilik)
+    {{-- Membatasi tampilan tombol hapus dan edit hanya untuk pemilik pengajuan yang masih berstatus Menunggu, serta tombol tolak dan setuju hanya untuk pihak yang berhak memutuskan. --}}
+    @if($item->status === 'Menunggu' && ($isPemilik || $bisaMemutuskan))
         <x-slot name="action">
             <div class="flex items-center gap-3">
+                @if($bisaMemutuskan)
+                    {{-- Menampilkan tombol/aksi untuk menolak pengajuan beserta konfirmasi sebelum keputusan disimpan. --}}
+                    <form method="POST" action="{{ route('izin.tolak', $item) }}" class="js-confirm-action"
+                        data-confirm-title="Tolak pengajuan ini?"
+                        data-confirm-text="{{ $item->jenis }}{{ $role === 'admin' ? ' atas nama ' . $item->karyawan->user->nama : '' }} akan ditolak."
+                        data-confirm-icon="warning" data-confirm-color="#ba1a1a" data-confirm-button-text="Ya, tolak">
+                        @csrf
+                        <button type="submit" class="border border-error text-error font-semibold px-6 py-2.5 rounded-lg hover:bg-error-container transition-all flex items-center gap-2">
+                            <span class="material-symbols-outlined text-lg">close</span> Tolak
+                        </button>
+                    </form>
+                    {{-- Menampilkan tombol/aksi untuk menyetujui pengajuan beserta konfirmasi, hanya ketika pengajuan belum melewati tanggal pengajuan. --}}
+                    @unless($terlewati)
+                        <form method="POST" action="{{ route('izin.setujui', $item) }}" class="js-confirm-action"
+                            data-confirm-title="Setujui pengajuan ini?"
+                            data-confirm-text="{{ $item->jenis }}{{ $role === 'admin' ? ' atas nama ' . $item->karyawan->user->nama : '' }} akan disetujui{{ $item->jenis !== 'Lembur' ? ' dan tercatat di presensi' : '' }}."
+                            data-confirm-icon="question" data-confirm-color="#2e7d32" data-confirm-button-text="Ya, setujui">
+                            @csrf
+                            <button type="submit" class="bg-primary-container text-on-primary-container font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
+                                <span class="material-symbols-outlined text-lg">check</span> Setuju
+                            </button>
+                        </form>
+                    @endunless
+                @endif
+                @if($isPemilik)
                 {{-- Menampilkan tombol/aksi untuk menghapus pengajuan beserta konfirmasi sebelum data dihapus. --}}
                 <form method="POST" action="{{ route('izin.destroy', $item) }}" class="js-confirm-delete"
                     data-confirm-text="Pengajuan {{ $item->jenis }} ini akan dihapus dan tidak dapat dikembalikan.">
@@ -22,6 +47,7 @@
                 <a href="{{ route('izin.edit', $item) }}" class="bg-primary-container text-on-primary-container font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
                     <span class="material-symbols-outlined text-lg">edit</span> Edit
                 </a>
+                @endif
             </div>
         </x-slot>
     @endif
@@ -71,12 +97,15 @@
                 <p class="text-caption text-on-surface-variant mb-1">Status</p>
                 {{-- Menampilkan status pengajuan dalam bentuk badge. --}}
                 <x-status-presensi :status="$item->status" />
-                {{-- Menampilkan nama pemutus dan waktu keputusan ketika pengajuan sudah diputuskan. --}}
-                @if($item->diputuskan_pada)
-                    <p class="text-caption text-on-surface-variant mt-1">Diputuskan oleh {{ $item->pemutus?->nama ?? '-' }} pada {{ $item->diputuskan_pada->format('d/m/Y H:i') }} WIB</p>
-                @endif
             </div>
         </div>
+
+        {{-- Menampilkan nama pemutus beserta tanggal dan jam keputusan pada baris ketiga ketika pengajuan sudah diputuskan. --}}
+        @if($item->diputuskan_pada)
+            <div class="mt-5">
+                <p class="text-body-md text-on-surface-variant">Diputuskan oleh {{ $item->pemutus?->nama ?? '-' }} pada {{ $item->diputuskan_pada->format('d/m/Y') }} {{ $item->diputuskan_pada->format('H:i') }} WIB</p>
+            </div>
+        @endif
 
     @else
         {{-- Menampilkan tampilan khusus ketika jenis pengajuan adalah Izin, Sakit, atau Cuti. --}}
@@ -121,12 +150,15 @@
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Status</p>
                 <x-status-presensi :status="$item->status" />
-                {{-- Menampilkan nama pemutus dan waktu keputusan ketika pengajuan sudah diputuskan. --}}
-                @if($item->diputuskan_pada)
-                    <p class="text-caption text-on-surface-variant mt-1">Diputuskan oleh {{ $item->pemutus?->nama ?? '-' }} pada {{ $item->diputuskan_pada->format('d/m/Y H:i') }} WIB</p>
-                @endif
             </div>
         </div>
+
+        {{-- Menampilkan nama pemutus beserta tanggal dan jam keputusan pada baris ketiga ketika pengajuan sudah diputuskan. --}}
+        @if($item->diputuskan_pada)
+            <div class="mt-5">
+                <p class="text-body-md text-on-surface-variant">Diputuskan oleh {{ $item->pemutus?->nama ?? '-' }} pada {{ $item->diputuskan_pada->format('d/m/Y') }} {{ $item->diputuskan_pada->format('H:i') }} WIB</p>
+            </div>
+        @endif
 
         {{-- Menampilkan pesan informasi ketika sebagian tanggal pengajuan bertepatan dengan hari libur yang ditambahkan setelah pengajuan dibuat. --}}
         @if($infoLiburMendadak)
@@ -143,6 +175,20 @@
                 </div>
             </div>
         @endif
+    @endif
+
+    {{-- Menampilkan pesan informasi ketika pengajuan berstatus Menunggu sudah melewati tanggal pengajuan; pihak yang berhak memutuskan hanya dapat menolak, sedangkan pihak lain diberi tahu bahwa pengajuan tidak dapat disetujui. --}}
+    @if($terlewati)
+        @php $jenisTanggal = $item->jenis === 'Lembur' ? 'lembur' : 'izin'; @endphp
+        <div class="mt-6 pt-6 border-t border-outline-variant/20">
+            <div class="flex items-start gap-3 bg-tertiary-container/40 text-on-tertiary-container rounded-xl p-4">
+                <span class="material-symbols-outlined text-xl shrink-0">info</span>
+                <div>
+                    <p class="text-body-md font-semibold mb-1">Informasi</p>
+                    <p class="text-body-md">{{ $bisaMemutuskan ? 'Tanggal ' . $jenisTanggal . ' telah terlewati. Pengajuan hanya dapat ditolak.' : 'Pengajuan telah melewati tanggal ' . $jenisTanggal . ' dan tidak dapat disetujui.' }}</p>
+                </div>
+            </div>
+        </div>
     @endif
 
     {{-- Mengarahkan pengguna kembali ke halaman daftar pengajuan melalui tombol Kembali. --}}

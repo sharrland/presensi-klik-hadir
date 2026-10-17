@@ -157,9 +157,9 @@
 
             {{-- Membatasi tampilan menu Setting hanya untuk admin. --}}
             @if ($role === 'admin')
-                <a href="{{ route('setting.edit') }}" class="{{ $linkClasses($isActive('setting.*')) }}" :class="(collapsed && !mobileOpen) ? 'justify-center' : ''" title="Setting">
+                <a href="{{ route('setting.edit') }}" class="{{ $linkClasses($isActive('setting.*')) }}" :class="(collapsed && !mobileOpen) ? 'justify-center' : ''" title="Pengaturan">
                     <span class="material-symbols-outlined shrink-0">settings</span>
-                    <span class="font-label-md text-label-md whitespace-nowrap" x-show="!collapsed || mobileOpen" x-cloak>Setting</span>
+                    <span class="font-label-md text-label-md whitespace-nowrap" x-show="!collapsed || mobileOpen" x-cloak>Pengaturan</span>
                 </a>
             @endif
         </div>
@@ -167,9 +167,9 @@
 
     {{-- Menampilkan menu Profile dan tombol Logout pada bagian bawah sidebar. --}}
     <div class="mt-auto shrink-0 px-2 pt-4 space-y-1 border-t border-outline-variant/20">
-        <a href="{{ route('profil.show') }}" class="flex items-center gap-3 text-secondary px-3 py-2.5 rounded-lg opacity-80 hover:bg-surface-container-low transition-all" :class="(collapsed && !mobileOpen) ? 'justify-center' : ''" title="Profile">
+        <a href="{{ route('profil.show') }}" class="flex items-center gap-3 text-secondary px-3 py-2.5 rounded-lg opacity-80 hover:bg-surface-container-low transition-all" :class="(collapsed && !mobileOpen) ? 'justify-center' : ''" title="Profil">
             <span class="material-symbols-outlined shrink-0">person</span>
-            <span class="font-label-md text-label-md whitespace-nowrap" x-show="!collapsed || mobileOpen" x-cloak>Profile</span>
+            <span class="font-label-md text-label-md whitespace-nowrap" x-show="!collapsed || mobileOpen" x-cloak>Profil</span>
         </a>
         {{-- Menampilkan tombol/aksi untuk keluar dari sistem melalui permintaan logout. --}}
         <form method="POST" action="{{ route('logout') }}">

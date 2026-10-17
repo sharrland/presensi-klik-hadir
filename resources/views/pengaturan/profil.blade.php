@@ -94,7 +94,7 @@
             </div>
             {{-- Menampilkan tombol aksi untuk menyimpan perubahan data profil. --}}
             <div class="flex items-center justify-end mt-6 pt-6 border-t border-outline-variant/20">
-                <button type="submit" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Update Profile</button>
+                <button type="submit" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Perbarui</button>
             </div>
         </form>
     </div>
@@ -156,7 +156,7 @@
             </div>
             {{-- Menampilkan tombol aksi untuk menyimpan password baru. --}}
             <div class="flex items-center justify-end mt-6 pt-6 border-t border-outline-variant/20">
-                <button type="submit" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Update Password</button>
+                <button type="submit" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Perbarui</button>
             </div>
         </form>
     </div>

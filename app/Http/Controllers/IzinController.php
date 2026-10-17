@@ -313,11 +313,17 @@ class IzinController extends Controller
             $infoLiburMendadak = \App\Support\LiburMendadak::pesanUntuk($izin, $daftarLibur);
         }
 
-        // Menampilkan data pengajuan beserta role, status kepemilikan, dan informasi libur mendadak.
+        // Menentukan hak memutuskan pengguna dan apakah pengajuan berstatus Menunggu sudah melewati tanggal pengajuannya sehingga hanya dapat ditolak.
+        $bisaMemutuskan = $izin->status === 'Menunggu' && $this->berhakMemutuskan($izin);
+        $terlewati = $izin->status === 'Menunggu' && $izin->terlewatiUntukDisetujui();
+
+        // Menampilkan data pengajuan beserta role, status kepemilikan, hak memutuskan, status tanggal terlewati, dan informasi libur mendadak.
         return view('izin.izin-detail', [
             'item' => $izin,
             'role' => session('auth_user')['role'],
             'isPemilik' => $this->isPemilik($izin),
+            'bisaMemutuskan' => $bisaMemutuskan,
+            'terlewati' => $terlewati,
             'infoLiburMendadak' => $infoLiburMendadak,
         ]);
     }
@@ -685,7 +691,7 @@ class IzinController extends Controller
         return redirect()->route('izin.index');
     }
 
-    // Menyetujui pengajuan oleh pihak yang berhak, kecuali lembur yang sudah melewati batas 24 jam dari tanggal kejadian.
+    // Menyetujui pengajuan oleh pihak yang berhak, kecuali lembur yang sudah melewati batas 24 jam dari tanggal kejadian dan izin yang sudah melewati tanggal pengajuan dengan karyawan yang sudah tercatat hadir.
     public function setujui(Izin $izin): RedirectResponse
     {
         // Menangani kondisi ketika pengguna tidak berhak memproses pengajuan ini.
@@ -698,6 +704,13 @@ class IzinController extends Controller
         // Menangani kondisi ketika pengajuan lembur sudah kedaluwarsa sehingga tidak dapat disetujui lagi.
         if ($izin->status === 'Menunggu' && $izin->lemburKedaluwarsaUntukDisetujui()) {
             Toast::error('Pengajuan lembur ini sudah melewati 24 jam dari tanggal kejadian sehingga tidak bisa disetujui lagi.');
+
+            return back();
+        }
+
+        // Menangani kondisi ketika pengajuan izin sudah melewati tanggal pengajuan dan karyawan sudah tercatat hadir sehingga tidak dapat disetujui lagi.
+        if ($izin->status === 'Menunggu' && $izin->izinTerlewatiUntukDisetujui()) {
+            Toast::error('Pengajuan ini sudah melewati tanggal izin dan karyawan sudah tercatat hadir sehingga tidak bisa disetujui lagi.');
 
             return back();
         }

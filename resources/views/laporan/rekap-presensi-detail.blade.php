@@ -8,9 +8,9 @@
     :breadcrumb="[['label' => 'Laporan'], ['label' => 'Rekap Presensi', 'url' => route('laporan.rekap')], ['label' => 'Detail']]">
     <x-slot:action>
         <div class="flex gap-2">
-            {{-- Mengarahkan pengguna ke unduhan file Excel rekap detail melalui tombol Export Excel, sesuai jenis rekap, tahun, dan bulan terpilih. --}}
+            {{-- Mengarahkan pengguna ke unduhan file Excel rekap detail melalui tombol Ekspor Excel, sesuai jenis rekap, tahun, dan bulan terpilih. --}}
             <a href="{{ route('laporan.rekap.detail.export', ['karyawan' => $karyawan->id_karyawan, 'jenis_rekap' => $jenisRekap, 'tahun' => $tahun ?? 'semua', 'bulan' => $bulan ?? 'semua']) }}" class="bg-surface-container-low border border-outline-variant font-semibold px-4 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
-                <span class="material-symbols-outlined text-lg">download</span> Export Excel
+                <span class="material-symbols-outlined text-lg">download</span> Ekspor Excel
             </a>
             {{-- Menampilkan tombol/aksi untuk mencetak rekap detail sebagai PDF dengan membawa filter dan pengurutan yang sedang dipakai. --}}
             <button type="button" onclick="cetakPdfRekapDetail('{{ route('laporan.rekap.detail.print', ['karyawan' => $karyawan->id_karyawan, 'jenis_rekap' => $jenisRekap, 'tahun' => $tahun ?? 'semua', 'bulan' => $bulan ?? 'semua', 'sort_riwayat' => request('sort_riwayat'), 'dir_riwayat' => request('dir_riwayat'), 'sort_lembur' => request('sort_lembur'), 'dir_lembur' => request('dir_lembur')]) }}')"
@@ -325,7 +325,7 @@
                                 <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">
                                     <span class="inline-flex items-center px-2.5 py-1 rounded-full text-caption font-semibold {{ $row['status_kelas'] }}">{{ $row['status_label'] }}</span>
                                 </td>
-                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">{{ $row['keterangan'] ?: '-' }}</td>
+                                <td rowspan="2" class="py-3 px-3 border border-outline-variant/40 text-center">{!! nl2br(e($row['keterangan'] ?: '-')) !!}</td>
                             @endif
                         </tr>
                     @endforeach

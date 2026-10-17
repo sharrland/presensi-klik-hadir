@@ -8,9 +8,9 @@
     :breadcrumb="[['label' => 'Laporan'], ['label' => 'Rekap Presensi']]">
     <x-slot:action>
         <div class="flex gap-2">
-            {{-- Mengarahkan pengguna ke unduhan file Excel rekap presensi melalui tombol Export Excel, dengan filter yang sedang dipakai. --}}
+            {{-- Mengarahkan pengguna ke unduhan file Excel rekap presensi melalui tombol Ekspor Excel, dengan filter yang sedang dipakai. --}}
             <a href="{{ route('laporan.rekap.export', request()->query()) }}" class="bg-surface-container-low border border-outline-variant font-semibold px-4 py-2.5 rounded-lg hover:shadow-md transition-all flex items-center gap-2">
-                <span class="material-symbols-outlined text-lg">download</span> Export Excel
+                <span class="material-symbols-outlined text-lg">download</span> Ekspor Excel
             </a>
             {{-- Menampilkan tombol/aksi untuk mencetak rekap presensi sebagai PDF melalui dialog cetak browser. --}}
             <button type="button" onclick="cetakPdfRekap('{{ route('laporan.rekap.print', request()->query()) }}')"

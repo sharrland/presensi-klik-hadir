@@ -732,7 +732,7 @@ class LaporanController extends Controller
                 'status_text' => $kodeInfo['text'] ?? null,
                 'keterangan' => $jenisPengajuan && $izinTerkait?->alasan
                     ? $izinTerkait->alasan
-                    : ($p->keterangan ?: $this->keteranganRingkasRiwayat($kodeInfo, $p)),
+                    : ($p->keterangan ?: $this->keteranganPresensiDetail($p, $karyawan, $kodeInfo, $tanggalIzinJam) ?: $this->keteranganRingkasRiwayat($kodeInfo, $p)),
                 'tipe' => $jenisPengajuan ? 'pengajuan' : 'presensi',
                 'jenis_pengajuan' => $jenisPengajuan,
                 'bukti' => $izinTerkait?->daftarBukti() ?? [],
@@ -800,6 +800,16 @@ class LaporanController extends Controller
             'kamera' => 'Kamera',
             default => '-',
         };
+    }
+
+    // Menyusun keterangan presensi yang sama dengan "Keterangan Presensi" pada Detail Riwayat Presensi, hanya untuk baris dengan kode presensi hadir atau tidak presensi; bernilai null untuk kode lainnya.
+    private function keteranganPresensiDetail(Presensi $p, Karyawan $karyawan, array $kodeInfo, array $tanggalIzinJam): ?string
+    {
+        if (! in_array($kodeInfo['kode'], ['v', 'TL', 'TP', 'TM', 'A'], true)) {
+            return null;
+        }
+
+        return $this->presensiService->keteranganPresensi($p, $karyawan, $tanggalIzinJam);
     }
 
     // Menentukan keterangan singkat riwayat presensi berdasarkan kode status.
