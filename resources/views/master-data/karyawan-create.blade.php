@@ -60,8 +60,8 @@
                         </button>
                     </div>
                     @error('password')<p class="text-caption text-error mt-1">{{ $message }}</p>@enderror
-                    <p class="text-caption text-error mt-1" x-show="password && (password.length < 6 || password.length > 12)" x-cloak>Password harus 6-12 karakter.</p>
-                    <p class="text-caption text-on-surface-variant mt-1" x-show="!(password && (password.length < 6 || password.length > 12))">6-12 karakter.</p>
+                    <p class="text-caption text-error mt-1" x-show="password && (password.length < 6 || password.length > 12)" x-cloak>Password harus 8-12 karakter.</p>
+                    <p class="text-caption text-on-surface-variant mt-1" x-show="!(password && (password.length < 6 || password.length > 12))">8-12 karakter.</p>
                 </div>
             </div>
         </div>
