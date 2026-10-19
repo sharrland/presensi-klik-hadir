@@ -186,7 +186,7 @@
                                             <div x-data="{ previewFoto: false }" class="flex justify-center">
                                                 <button type="button" @click="previewFoto = true" title="Lihat bukti ukuran penuh: {{ $bukti['nama'] }}" class="block">
                                                     @if($bukti['gambar'])
-                                                        <img src="{{ route('izin.bukti', [$row['izin'], $bi]) }}" alt="{{ $bukti['nama'] }}" class="w-14 h-14 object-cover rounded-lg border border-outline-variant/30 hover:opacity-90 transition-opacity">
+                                                        <img src="{{ route('izin.bukti', [$row['izin'], $bi, 'v' => $bukti['versi']]) }}" alt="{{ $bukti['nama'] }}" class="w-14 h-14 object-cover rounded-lg border border-outline-variant/30 hover:opacity-90 transition-opacity">
                                                     @else
                                                         <span class="inline-flex items-center gap-1 text-caption font-semibold text-primary hover:underline"><span class="material-symbols-outlined text-lg">description</span>{{ $bukti['nama'] }}</span>
                                                     @endif
@@ -204,9 +204,9 @@
                                                         </div>
                                                         <template x-if="previewFoto">
                                                             @if($bukti['gambar'])
-                                                                <img src="{{ route('izin.bukti', [$row['izin'], $bi]) }}" alt="{{ $bukti['nama'] }}" class="w-full h-auto rounded-xl">
+                                                                <img src="{{ route('izin.bukti', [$row['izin'], $bi, 'v' => $bukti['versi']]) }}" alt="{{ $bukti['nama'] }}" class="w-full h-auto rounded-xl">
                                                             @else
-                                                                <iframe src="{{ route('izin.bukti', [$row['izin'], $bi]) }}" title="{{ $bukti['nama'] }}" class="w-full h-[75vh] rounded-xl border border-outline-variant/30"></iframe>
+                                                                <iframe src="{{ route('izin.bukti', [$row['izin'], $bi, 'v' => $bukti['versi']]) }}" title="{{ $bukti['nama'] }}" class="w-full h-[75vh] rounded-xl border border-outline-variant/30"></iframe>
                                                             @endif
                                                         </template>
                                                     </div>

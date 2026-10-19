@@ -155,7 +155,7 @@
                                 <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:4px;">
                                     @foreach($row['bukti'] as $bi => $bukti)
                                         @if($bukti['gambar'])
-                                            <img src="{{ route('izin.bukti', [$row['izin'], $bi]) }}" alt="{{ $bukti['nama'] }}" style="margin:0;">
+                                            <img src="{{ route('izin.bukti', [$row['izin'], $bi, 'v' => $bukti['versi']]) }}" alt="{{ $bukti['nama'] }}" style="margin:0;">
                                         @else
                                             <span>{{ $bukti['nama'] }}</span>
                                         @endif

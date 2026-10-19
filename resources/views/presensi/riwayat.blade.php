@@ -48,10 +48,10 @@
             <thead>
                 <tr class="bg-surface-container-low/50 border-b border-outline-variant/20">
                     <th class="py-4 px-5 font-label-md text-label-md text-secondary uppercase w-16">No</th>
-                    {{-- Menyediakan kolom yang dapat diurutkan berdasarkan tanggal, shift, jam masuk, jam pulang, dan status. --}}
+                    {{-- Menyediakan kolom yang dapat diurutkan berdasarkan tanggal, nama (khusus admin), shift, jam masuk, jam pulang, dan status. --}}
                     <x-sortable-th field="tanggal" label="Tanggal" />
-                    {{-- Menampilkan kolom Nama hanya untuk role admin. --}}
-                    @if($role === 'admin')<th class="py-4 px-5 font-label-md text-label-md text-secondary uppercase">Nama</th>@endif
+                    {{-- Menampilkan kolom Nama yang dapat diurutkan hanya untuk role admin. --}}
+                    @if($role === 'admin')<x-sortable-th field="nama" label="Nama" />@endif
                     <x-sortable-th field="shift" label="Shift" />
                     <x-sortable-th field="jam_masuk" label="Jam Masuk" />
                     <x-sortable-th field="jam_pulang" label="Jam Pulang" />

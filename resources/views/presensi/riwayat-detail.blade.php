@@ -353,6 +353,13 @@
                 </div>
             </div>
         @endif
+
+        {{-- Menampilkan nama pengoreksi beserta tanggal dan jam koreksi pada baris terakhir ketika presensi sudah dikoreksi oleh admin. --}}
+        @if($presensi->dikoreksi_pada)
+            <div class="pt-6 mt-6 border-t border-outline-variant/20">
+                <p class="text-body-md text-on-surface-variant">Diputuskan oleh {{ $presensi->pengoreksi?->nama ?? '-' }} pada {{ $presensi->dikoreksi_pada->format('d/m/Y') }} {{ $presensi->dikoreksi_pada->format('H:i') }} WIB</p>
+            </div>
+        @endif
     @endif
 
     {{-- Menampilkan tombol untuk kembali ke halaman riwayat presensi. --}}

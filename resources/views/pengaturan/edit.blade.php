@@ -84,7 +84,7 @@
 
         {{-- Menampilkan tombol aksi untuk mengirim pengaturan presensi, diletakkan di sisi kanan card. --}}
         <div class="mt-6 flex justify-end">
-            <button type="submit" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Simpan</button>
+            <button type="submit" class="bg-primary text-on-primary font-semibold px-6 py-2.5 rounded-lg hover:shadow-md transition-all">Perbarui</button>
         </div>
     </form>
 </div>

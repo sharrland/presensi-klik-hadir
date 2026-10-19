@@ -20,11 +20,11 @@
                         class="flex-1 min-w-0 truncate text-left text-body-md font-semibold text-primary hover:underline">{{ $bukti['nama'] }}</button>
                 @else
                     {{-- Mengarahkan pengguna ke file bukti pada tab baru apabila bukti bukan gambar. --}}
-                    <a href="{{ route('izin.bukti', [$izin, $i]) }}" target="_blank" rel="noopener" title="Buka bukti: {{ $bukti['nama'] }}"
+                    <a href="{{ route('izin.bukti', [$izin, $i, 'v' => $bukti['versi']]) }}" target="_blank" rel="noopener" title="Buka bukti: {{ $bukti['nama'] }}"
                         class="flex-1 min-w-0 truncate text-body-md font-semibold text-primary hover:underline">{{ $bukti['nama'] }}</a>
                 @endif
                 {{-- Menampilkan tombol/aksi untuk mengunduh bukti dengan nama file asli yang dilampirkan karyawan. --}}
-                <a href="{{ route('izin.bukti.unduh', [$izin, $i]) }}" title="Unduh bukti"
+                <a href="{{ route('izin.bukti.unduh', [$izin, $i, 'v' => $bukti['versi']]) }}" title="Unduh bukti"
                     class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant hover:bg-surface-container-low transition-all">
                     <span class="material-symbols-outlined text-lg">download</span>
                 </a>
@@ -46,7 +46,7 @@
                         </div>
                         {{-- Memuat gambar hanya saat modal pertama kali dibuka agar halaman detail tidak memuat semua bukti sekaligus. --}}
                         <template x-if="pratinjau === {{ $i }}">
-                            <img src="{{ route('izin.bukti', [$izin, $i]) }}" alt="Bukti {{ $bukti['nama'] }}" class="w-full h-auto rounded-xl">
+                            <img src="{{ route('izin.bukti', [$izin, $i, 'v' => $bukti['versi']]) }}" alt="Bukti {{ $bukti['nama'] }}" class="w-full h-auto rounded-xl">
                         </template>
                     </div>
                 </div>

@@ -458,8 +458,11 @@ class PresensiController extends Controller
         // Mengambil role pengguna dari sesi login.
         $role = session('auth_user')['role'];
 
-        // Menentukan kolom dan arah pengurutan berdasarkan parameter permintaan, dengan nilai bawaan tanggal terbaru.
+        // Menentukan kolom dan arah pengurutan berdasarkan parameter permintaan, dengan nilai bawaan tanggal terbaru; pengurutan nama hanya tersedia untuk admin karena kolom Nama hanya tampil untuk admin.
         $sortAllowed = ['tanggal', 'shift', 'jam_masuk', 'jam_pulang', 'status'];
+        if ($role === 'admin') {
+            $sortAllowed[] = 'nama';
+        }
         $sort = in_array($request->input('sort'), $sortAllowed, true) ? $request->input('sort') : 'tanggal';
         $dir = $request->input('dir') === 'asc' ? 'asc' : 'desc';
 
@@ -482,8 +485,15 @@ class PresensiController extends Controller
             $query->whereIn('status', $statusMentahKandidat[$statusFilter]);
         }
 
-        // Mengurutkan berdasarkan nama shift melalui subquery, atau berdasarkan kolom lain secara langsung.
-        if ($sort === 'shift') {
+        // Mengurutkan berdasarkan nama karyawan melalui subquery pada tabel user, nama shift melalui subquery, atau berdasarkan kolom lain secara langsung.
+        if ($sort === 'nama') {
+            $query->orderBy(
+                Karyawan::join('user', 'user.id_user', '=', 'karyawan.id_user')
+                    ->select('user.nama')
+                    ->whereColumn('karyawan.id_karyawan', 'presensi.id_karyawan'),
+                $dir
+            );
+        } elseif ($sort === 'shift') {
             $query->orderBy(
                 Shift::select('nama_shift')->whereColumn('shift.id_shift', 'presensi.id_shift'),
                 $dir

@@ -119,7 +119,7 @@
                         @foreach($item->daftarBukti() as $i => $bukti)
                             <div x-show="!hapusLama.includes({{ $i }})" class="flex items-center gap-2 px-2 py-1.5 rounded-md bg-surface-container-low">
                                 <span class="material-symbols-outlined text-lg shrink-0 text-on-surface-variant">{{ $bukti['gambar'] ? 'image' : 'description' }}</span>
-                                <a href="{{ route('izin.bukti', [$item, $i]) }}" target="_blank" title="Lihat bukti: {{ $bukti['nama'] }}"
+                                <a href="{{ route('izin.bukti', [$item, $i, 'v' => $bukti['versi']]) }}" target="_blank" title="Lihat bukti: {{ $bukti['nama'] }}"
                                     class="flex-1 min-w-0 truncate font-semibold text-primary hover:underline">{{ $bukti['nama'] }}</a>
                                 <button type="button" title="Hapus gambar" @click="toggleHapusLama({{ $i }})"
                                     class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg border border-outline-variant text-on-surface-variant hover:bg-error-container hover:text-error hover:border-error transition-all">

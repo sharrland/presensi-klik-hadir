@@ -1,4 +1,4 @@
-{{-- Menampilkan halaman detail data karyawan berdasarkan karyawan yang dipilih, berisi foto karyawan beserta informasi akun dan kepegawaian. --}}
+{{-- Menampilkan halaman detail data karyawan berdasarkan karyawan yang dipilih, berisi foto karyawan beserta informasi akun dan Karyawan. --}}
 @extends('layouts.app')
 @section('title', 'Detail Karyawan')
 
@@ -44,7 +44,7 @@
                     <p class="text-body-md font-semibold">{{ $item->user->email }}</p>
                 </div>
             </div>
-            {{-- Menampilkan informasi kepegawaian: Jabatan, Shift beserta jam kerjanya, dan Tanggal Masuk. --}}
+            {{-- Menampilkan informasi Karyawan: Jabatan, Shift beserta jam kerjanya, dan Tanggal Masuk. --}}
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-x-8 gap-y-5 pb-6 mb-6 border-b border-outline-variant/20">
                 <div>
                     <p class="text-caption text-on-surface-variant mb-1">Jabatan</p>

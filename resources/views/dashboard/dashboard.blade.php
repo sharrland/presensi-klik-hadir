@@ -143,13 +143,13 @@
             <a href="{{ route('presensi.riwayat') }}" class="text-primary font-semibold text-caption hover:underline shrink-0">Lihat Selengkapnya</a>
         </div>
         <div class="px-5 py-3 border-b border-outline-variant/20">
-            {{-- Menyediakan pencarian berdasarkan nama pegawai pada daftar detail presensi sambil mempertahankan filter periode dan pencarian presensi terbaik yang sedang aktif. --}}
+            {{-- Menyediakan pencarian berdasarkan nama karyawan pada daftar detail presensi sambil mempertahankan filter periode dan pencarian presensi terbaik yang sedang aktif. --}}
             <form method="GET" class="relative max-w-sm">
                 @if($qTop !== '')<input type="hidden" name="qtop" value="{{ $qTop }}">@endif
                 <input type="hidden" name="tahun" value="{{ $tahun }}">
                 @if($bulan)<input type="hidden" name="bulan" value="{{ $bulan }}">@endif
                 <span class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant/50 text-[20px]">search</span>
-                <input type="text" name="q" value="{{ $q }}" placeholder="Cari nama pegawai..." onchange="this.form.submit()"
+                <input type="text" name="q" value="{{ $q }}" placeholder="Cari nama karyawan..." onchange="this.form.submit()"
                     class="w-full pl-10 pr-4 py-2 rounded-full border border-outline-variant bg-surface-container-lowest text-body-md form-input-focus transition-all">
             </form>
         </div>
@@ -158,9 +158,9 @@
                 <thead>
                     <tr class="bg-surface-container-low/50 border-b border-outline-variant/20">
                         <th class="py-3 px-5 font-label-md text-label-md text-secondary uppercase w-12">No</th>
-                        {{-- Menyediakan kolom yang dapat diurutkan berdasarkan tanggal, nama pegawai, jam masuk, jam pulang, dan status. --}}
+                        {{-- Menyediakan kolom yang dapat diurutkan berdasarkan tanggal, nama karyawan, jam masuk, jam pulang, dan status. --}}
                         <x-sortable-th field="tanggal" label="Tanggal" />
-                        <x-sortable-th field="nama" label="Nama Pegawai" />
+                        <x-sortable-th field="nama" label="Nama karyawan" />
                         <x-sortable-th field="jam_masuk" label="Jam Masuk" />
                         <x-sortable-th field="jam_pulang" label="Jam Pulang" />
                         <x-sortable-th field="status" label="Status" />

@@ -8,7 +8,7 @@
     :breadcrumb="[['label' => 'Master Data'], ['label' => 'Data Karyawan', 'url' => route('karyawan.index')], ['label' => 'Tambah']]" />
 
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm p-8">
-    {{-- Menyediakan form untuk mengirim data akun login dan data kepegawaian karyawan, termasuk unggahan foto referensi (multipart/form-data); tombol simpan dinonaktifkan selama foto masih diperiksa (fotoMemproses). --}}
+    {{-- Menyediakan form untuk mengirim data akun login dan data Karyawan karyawan, termasuk unggahan foto referensi (multipart/form-data); tombol simpan dinonaktifkan selama foto masih diperiksa (fotoMemproses). --}}
     <form method="POST" action="{{ route('karyawan.store') }}" enctype="multipart/form-data"
         x-data="{ fotoMemproses: false }" @foto-memproses.window="fotoMemproses = $event.detail">
         @csrf
@@ -66,8 +66,8 @@
             </div>
         </div>
 
-        {{-- Menyediakan input data kepegawaian (jabatan, shift, tanggal masuk, no. HP, alamat) karyawan. --}}
-        <p class="font-bold text-lg mb-1 pt-4 border-t border-outline-variant/20">Data Kepegawaian</p>
+        {{-- Menyediakan input data Karyawan (jabatan, shift, tanggal masuk, no. HP, alamat) karyawan. --}}
+        <p class="font-bold text-lg mb-1 pt-4 border-t border-outline-variant/20">Data Karyawan</p>
         <p class="text-caption text-on-surface-variant mb-4">Informasi jabatan dan data kerja karyawan.</p>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>

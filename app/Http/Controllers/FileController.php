@@ -47,10 +47,13 @@ class FileController extends Controller
         $pathAsli = $diskBukti->path($bukti['path']);
         $namaFile = $bukti['nama'];
 
-        // Mengirim file sebagai unduhan atau tampilan langsung (inline) sesuai pilihan pengguna.
+        // Menentukan header anti-cache agar browser selalu mengambil file terbaru dari server, karena URL bukti berbasis urutan lampiran sehingga isi gambar pada urutan yang sama dapat berubah setelah pengajuan diedit.
+        $headerCache = ['Cache-Control' => 'no-store, no-cache, must-revalidate'];
+
+        // Mengirim file sebagai unduhan atau tampilan langsung (inline) sesuai pilihan pengguna, tanpa menyimpan salinan lama pada cache browser.
         return $unduh
-            ? response()->download($pathAsli, $namaFile)
-            : response()->file($pathAsli, [
+            ? response()->download($pathAsli, $namaFile, $headerCache)
+            : response()->file($pathAsli, $headerCache + [
                 'Content-Disposition' => 'inline; filename="' . addslashes($namaFile) . '"',
             ]);
     }

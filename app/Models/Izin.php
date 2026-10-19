@@ -111,7 +111,7 @@ class Izin extends Model
         return $daftar === [] ? null : json_encode($daftar, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     }
 
-    // Mengambil seluruh bukti pengajuan sebagai daftar berurutan yang berisi path penyimpanan, nama asli file, dan penanda apakah berupa gambar.
+    // Mengambil seluruh bukti pengajuan sebagai daftar berurutan yang berisi path penyimpanan, nama asli file, penanda apakah berupa gambar, dan kode versi yang berubah setiap kali file bukti diganti agar browser tidak menampilkan gambar lama dari cache.
     // Bukti lama berformat PDF (dari sebelum fitur beberapa bukti) tetap dapat dibaca.
     public function daftarBukti(): array
     {
@@ -125,6 +125,7 @@ class Izin extends Model
                 'path' => $p,
                 'nama' => $namaFile,
                 'gambar' => in_array(strtolower(pathinfo($p, PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png'], true),
+                'versi' => substr(md5($p), 0, 12),
             ];
         }, $path, array_keys($path));
     }
