@@ -274,12 +274,18 @@ document.addEventListener('alpine:init', () => {
 
     // Digunakan untuk mengelola form Presensi Masuk/Pulang karyawan: mengambil koordinat GPS terbaik (bila radius lokasi aktif), mengambil foto selfie dari kamera langsung atau galeri (bila fitur foto selfie aktif), lalu mengirim presensi lewat fetch() tanpa memuat ulang halaman sehingga foto yang sudah diambil tidak hilang bila presensi ditolak.
     // Parameter titik berisi {lat, lon, radius (meter)} titik presensi dan hanya dipakai untuk menampilkan jarak ke karyawan.
-    Alpine.data('presensiForm', (radiusAktif = false, fotoAktif = false, galeriAktif = true, titik = {}) => ({
+    // Parameter liveness berisi tantangan Liveness Detection dari server (token, jenis tantangan, dan ambang) atau null bila fitur dimatikan; pemeriksaannya berjalan di liveness-verifier.js saat kamera aktif dan hasilnya hanya bersifat informasi (tidak memblokir presensi).
+    Alpine.data('presensiForm', (radiusAktif = false, fotoAktif = false, galeriAktif = true, titik = {}, liveness = null) => ({
         radiusAktif,
         fotoAktif,
         // Menentukan apakah tombol "Pilih dari Galeri" ditampilkan; nilainya dikirim server berdasarkan Karyawan::bolehGaleri(). Server tetap memvalidasi ulang (lihat PresensiController), sehingga menyembunyikan tombol ini murni untuk pengalaman pengguna, bukan satu-satunya pertahanan.
         galeriAktif,
         titik,
+        // Menyimpan tantangan Liveness Detection dari server, tampilan status tantangan di layar kamera, sesi pemeriksaan yang sedang berjalan, dan hasil pengukuran yang dikirim bersama presensi.
+        livenessTantangan: liveness,
+        livenessUI: { tahap: '', pesan: '', lolos: false },
+        _livenessSesi: null,
+        livenessHasil: null,
         latitude: '',
         longitude: '',
         // Menyimpan akurasi lokasi (meter) yang dilaporkan browser (pos.coords.accuracy) dan dikirim ke server sebagai sinyal tambahan validasi radius (lihat PresensiController::validasiLokasiFoto()).
@@ -532,6 +538,8 @@ document.addEventListener('alpine:init', () => {
                     data.set('accuracy', this.accuracy);
                 }
                 data.set('sumber_foto', this.sumberFoto);
+                // Menyertakan hasil pengukuran Liveness Detection (bila foto diambil dari kamera); server yang menilai dan memutuskan statusnya, sedangkan foto dari galeri tidak memiliki hasil sehingga dicatat Tidak Dapat Diverifikasi.
+                data.set('liveness', this.livenessHasil && this.sumberFoto === 'kamera' ? JSON.stringify(this.livenessHasil) : '');
                 // Menyertakan sidik wajah foto presensi (bila berhasil dihitung); bila wajah tidak terdeteksi atau pemeriksaan gagal, field dikirim kosong dan server mencatat status "Tidak Dapat Diverifikasi" sementara presensi tetap berjalan.
                 if (this.fotoAktif && this.faceJanji) {
                     this.tahap = 'Memeriksa wajah pada foto...';
@@ -642,6 +650,8 @@ document.addEventListener('alpine:init', () => {
                 this.kameraAktif = true;
                 this.$nextTick(() => {
                     if (this.$refs.video) this.$refs.video.srcObject = this.stream;
+                    // Memulai tantangan Liveness Detection setelah kamera tampil.
+                    this.mulaiLiveness();
                 });
             } catch (e) {
                 // Menangani kondisi ketika akses kamera ditolak atau gagal dengan pesan sesuai penyebabnya.
@@ -654,8 +664,23 @@ document.addEventListener('alpine:init', () => {
                 }
             }
         },
+        // Memulai tantangan Liveness Detection pada video kamera yang sedang aktif; bila fitur dimatikan atau pustakanya tidak tersedia, pemeriksaan dilewati dan presensi berjalan seperti biasa.
+        mulaiLiveness() {
+            this._livenessSesi?.hentikan();
+            this._livenessSesi = null;
+            this.livenessHasil = null;
+            this.livenessUI = { tahap: '', pesan: '', lolos: false };
+            if (!this.livenessTantangan || !window.LivenessVerifier || !window.FaceVerifier || !this.$refs.video) return;
+
+            this._livenessSesi = window.LivenessVerifier.mulai(this.$refs.video, this.livenessTantangan, (ubahan) => {
+                this.livenessUI = ubahan;
+            });
+        },
         // Menghentikan stream kamera yang sedang aktif.
         tutupKamera() {
+            // Menghentikan pemeriksaan liveness yang sedang berjalan bersama kamera.
+            this._livenessSesi?.hentikan();
+            this._livenessSesi = null;
             this.stream?.getTracks().forEach((track) => track.stop());
             this.stream = null;
             this.kameraAktif = false;
@@ -665,6 +690,9 @@ document.addEventListener('alpine:init', () => {
             const video = this.$refs.video;
             // Memastikan elemen video tersedia dan sudah memiliki dimensi gambar sebelum foto diambil.
             if (!video || !video.videoWidth) return;
+
+            // Mengambil hasil pengukuran liveness pada saat foto diambil, sebelum kamera ditutup, untuk dikirim bersama presensi.
+            this.livenessHasil = this._livenessSesi ? this._livenessSesi.ambilHasil() : null;
 
             const canvas = document.createElement('canvas');
             canvas.width = video.videoWidth;
@@ -755,6 +783,7 @@ document.addEventListener('alpine:init', () => {
             this.fotoPreview = null;
             this.faceJanji = null;
             this.faceInfo = '';
+            this.livenessHasil = null;
             this.sumberFoto = '';
             if (this.$refs.inputFoto) this.$refs.inputFoto.value = '';
         },

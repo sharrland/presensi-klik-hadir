@@ -553,22 +553,28 @@ class PresensiService
         return $this->cacheLembur[$idKaryawan][$tanggal] ?? null;
     }
 
-    // Menghapus kolom hasil verifikasi wajah dari atribut presensi apabila kolomnya belum ada di database (migrasi Face Recognition belum dijalankan), agar presensi masuk dan pulang tetap tersimpan dan tidak gagal dengan error "Unknown column".
+    // Menghapus kolom hasil verifikasi wajah dan liveness dari atribut presensi apabila kolomnya belum ada di database (migrasi Face Recognition atau Liveness belum dijalankan), agar presensi masuk dan pulang tetap tersimpan dan tidak gagal dengan error "Unknown column".
+    // Kedua kelompok kolom diperiksa terpisah sehingga migrasi Liveness yang belum dijalankan tidak ikut menghilangkan hasil Face Recognition.
     private function saringKolomWajah(array $atribut): array
     {
-        $kolom = ['status_wajah_masuk', 'jarak_wajah_masuk', 'status_wajah_pulang', 'jarak_wajah_pulang'];
+        $kolomWajah = ['status_wajah_masuk', 'jarak_wajah_masuk', 'status_wajah_pulang', 'jarak_wajah_pulang'];
+        $kolomLiveness = ['status_liveness_masuk', 'tantangan_liveness_masuk', 'status_liveness_pulang', 'tantangan_liveness_pulang'];
 
-        if (\App\Support\Skema::punya('presensi', $kolom)) {
-            return $atribut;
+        if (! \App\Support\Skema::punya('presensi', $kolomWajah)) {
+            $atribut = array_diff_key($atribut, array_flip($kolomWajah));
         }
 
-        return array_diff_key($atribut, array_flip($kolom));
+        if (! \App\Support\Skema::punya('presensi', $kolomLiveness)) {
+            $atribut = array_diff_key($atribut, array_flip($kolomLiveness));
+        }
+
+        return $atribut;
     }
 
     // Menyimpan data Presensi Masuk karyawan pada waktu saat ini, sekaligus menentukan status Hadir atau Terlambat dan menghitung menit keterlambatan berdasarkan toleransi shift.
     // Proses dibungkus transaksi dengan row lock (lockForUpdate) agar dua permintaan presensi masuk yang terkirim hampir bersamaan (misalnya double-tap, atau bentrok dengan baris yang sudah ada untuk tanggal ini seperti baris 'Alpha' dari TandaiAlphaOtomatisJob) tidak saling menimpa data foto, lokasi, dan status sebelum salah satunya menyimpan.
     // Pendekatan ini konsisten dengan presensiPulang() dan mencegah kondisi balapan (race condition) yang dapat terjadi bila penyimpanan dilakukan tanpa kunci.
-    public function presensiMasuk(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null, ?string $sumberFoto = null, ?string $hashFoto = null, bool $fotoMirip = false, ?string $statusWajah = null, ?float $jarakWajah = null): Presensi
+    public function presensiMasuk(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null, ?string $sumberFoto = null, ?string $hashFoto = null, bool $fotoMirip = false, ?string $statusWajah = null, ?float $jarakWajah = null, ?string $statusLiveness = null, ?string $tantanganLiveness = null): Presensi
     {
         $now = Carbon::now();
         $shift = $karyawan->shift;
@@ -589,7 +595,7 @@ class PresensiService
             $menitTerlambat = $terlambat ? max(1, (int) ceil($batasHadir->diffInSeconds($now) / 60)) : 0;
         }
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah, $terlambat, $menitTerlambat, $jadwal) {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah, $statusLiveness, $tantanganLiveness, $terlambat, $menitTerlambat, $jadwal) {
             // Mengunci baris presensi hari ini (jika ada) selama transaksi berlangsung, sehingga request lain yang bersamaan harus menunggu.
             $presensi = Presensi::where('id_karyawan', $karyawan->id_karyawan)
                 ->whereDate('tanggal', $acuan->toDateString())
@@ -615,6 +621,9 @@ class PresensiService
                 // Menyimpan hasil verifikasi wajah (Face Recognition) foto masuk, bernilai null bila tidak ada foto; lihat App\Support\FaceRecognition.
                 'status_wajah_masuk' => $statusWajah,
                 'jarak_wajah_masuk' => $jarakWajah,
+                // Menyimpan hasil Liveness Detection foto masuk beserta jenis tantangannya, bernilai null bila tidak ada foto; lihat App\Support\Liveness.
+                'status_liveness_masuk' => $statusLiveness,
+                'tantangan_liveness_masuk' => $tantanganLiveness,
                 'latitude_masuk' => $lat,
                 'longitude_masuk' => $lon,
                 // Menyimpan salinan jadwal jam masuk dan pulang target shift pada saat presensi terjadi, agar keterangan otomatis pada riwayat lama tidak berubah apabila jadwal shift diubah admin di kemudian hari.
@@ -639,7 +648,7 @@ class PresensiService
 
     // Menyimpan data Presensi Pulang karyawan pada waktu saat ini, termasuk menangani kasus karyawan yang belum pernah presensi masuk.
     // Proses dibungkus transaksi dengan row lock (lockForUpdate) agar dua permintaan presensi pulang yang terkirim hampir bersamaan tidak sama-sama lolos pengecekan "belum pulang" sebelum salah satunya menyimpan.
-    public function presensiPulang(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null, ?string $sumberFoto = null, ?string $hashFoto = null, bool $fotoMirip = false, ?string $statusWajah = null, ?float $jarakWajah = null): Presensi
+    public function presensiPulang(Karyawan $karyawan, ?string $foto = null, ?float $lat = null, ?float $lon = null, ?string $sumberFoto = null, ?string $hashFoto = null, bool $fotoMirip = false, ?string $statusWajah = null, ?float $jarakWajah = null, ?string $statusLiveness = null, ?string $tantanganLiveness = null): Presensi
     {
         $now = Carbon::now();
         $shift = $karyawan->shift;
@@ -650,7 +659,7 @@ class PresensiService
         $presensiKemarin = $this->presensiKemarinYangMasihLembur($karyawan, $acuan);
         $acuan = $presensiKemarin?->tanggal ?? $acuan;
 
-        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah) {
+        return \Illuminate\Support\Facades\DB::transaction(function () use ($karyawan, $shift, $acuan, $now, $foto, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah, $statusLiveness, $tantanganLiveness) {
             // Mengunci baris presensi hari ini (jika ada) selama transaksi berlangsung, sehingga request lain yang bersamaan harus menunggu.
             $presensi = Presensi::where('id_karyawan', $karyawan->id_karyawan)
                 ->whereDate('tanggal', $acuan->toDateString())
@@ -673,6 +682,9 @@ class PresensiService
                     // Menyimpan hasil verifikasi wajah (Face Recognition) foto pulang, bernilai null bila tidak ada foto; lihat App\Support\FaceRecognition.
                     'status_wajah_pulang' => $statusWajah,
                     'jarak_wajah_pulang' => $jarakWajah,
+                    // Menyimpan hasil Liveness Detection foto pulang beserta jenis tantangannya, bernilai null bila tidak ada foto; lihat App\Support\Liveness.
+                    'status_liveness_pulang' => $statusLiveness,
+                    'tantangan_liveness_pulang' => $tantanganLiveness,
                     'latitude_pulang' => $lat,
                     'longitude_pulang' => $lon,
                 ]));
@@ -695,6 +707,9 @@ class PresensiService
                 // Menyimpan hasil verifikasi wajah (Face Recognition) foto pulang, bernilai null bila tidak ada foto; lihat App\Support\FaceRecognition.
                 'status_wajah_pulang' => $statusWajah,
                 'jarak_wajah_pulang' => $jarakWajah,
+                // Menyimpan hasil Liveness Detection foto pulang beserta jenis tantangannya, bernilai null bila tidak ada foto; lihat App\Support\Liveness.
+                'status_liveness_pulang' => $statusLiveness,
+                'tantangan_liveness_pulang' => $tantanganLiveness,
                 'latitude_pulang' => $lat,
                 'longitude_pulang' => $lon,
             ]));

@@ -2,32 +2,29 @@
 
 namespace App\Http\Middleware;
 
-use App\Providers\RouteServiceProvider;
 use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
-// Digunakan untuk mengarahkan pengguna yang sudah terautentikasi (melalui guard bawaan Laravel) menjauh dari halaman tamu ke halaman utama (RouteServiceProvider::HOME).
+// Digunakan untuk mengarahkan pengguna yang sudah login menjauh dari halaman tamu (login) ke halaman utama sesuai role-nya, memakai sesi ringan (session auth_user) yang sama dengan EnsureAuthenticated.
+// Sebelumnya middleware ini memeriksa guard bawaan Laravel (Auth::guard) yang tidak dipakai aplikasi ini sehingga selalu dianggap belum login, dan tujuannya (RouteServiceProvider::HOME = /home) juga tidak memiliki route.
 class RedirectIfAuthenticated
 {
-    /**
-     * Memastikan pengguna belum terautentikasi pada guard yang ditentukan sebelum request dilanjutkan; jika sudah, pengguna diarahkan ke halaman utama.
-     *
-     * @param  \Closure(\Illuminate\Http\Request): (\Symfony\Component\HttpFoundation\Response)  $next
-     */
-    public function handle(Request $request, Closure $next, string ...$guards): Response
+    // Memastikan pengguna belum login sebelum halaman tamu ditampilkan; jika sudah login, pengguna diarahkan ke halaman utama sehingga tombol Back dari dashboard/presensi tidak kembali ke form login.
+    public function handle(Request $request, Closure $next): Response
     {
-        // Menentukan guard yang diperiksa, yaitu guard bawaan (null) apabila tidak ada guard yang diberikan.
-        $guards = empty($guards) ? [null] : $guards;
+        // Mengambil data sesi login (auth_user) dari request.
+        $authUser = $request->session()->get('auth_user');
 
-        // Mengarahkan pengguna ke halaman utama apabila salah satu guard menyatakan pengguna sudah login.
-        foreach ($guards as $guard) {
-            if (Auth::guard($guard)->check()) {
-                return redirect(RouteServiceProvider::HOME);
-            }
+        // Menangani kondisi ketika sesi login masih ada dengan mengarahkan pengguna ke halaman utama sesuai role: admin ke dashboard, karyawan ke halaman presensi.
+        // Validitas akun (status aktif, perubahan password) tetap diperiksa oleh EnsureAuthenticated pada halaman tujuan, sehingga sesi yang sudah tidak valid akan dibersihkan di sana dan pengguna kembali ke login tanpa perulangan pengalihan.
+        if ($authUser) {
+            $tujuan = ($authUser['role'] ?? null) === 'admin' ? route('dashboard') : route('presensi.index');
+
+            return redirect($tujuan);
         }
 
+        // Melanjutkan request ke halaman tamu ketika pengguna belum login.
         return $next($request);
     }
 }

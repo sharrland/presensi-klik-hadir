@@ -295,6 +295,7 @@
                                             <span class="text-on-surface-variant">-</span>
                                         @endif
                                         <x-status-wajah :status="$p->{'status_wajah_' . $jenis}" :jarak="$p->{'jarak_wajah_' . $jenis}" />
+                                        <x-status-liveness :status="$p->{'status_liveness_' . $jenis}" :tantangan="$p->{'tantangan_liveness_' . $jenis}" />
                                         {{-- Menampilkan pesan peringatan ketika foto terdeteksi mirip dengan foto presensi sebelumnya, sebagai bahan pemeriksaan manual. --}}
                                         @if($miripFoto)
                                             <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">

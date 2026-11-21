@@ -21,12 +21,13 @@
     // Menyiapkan fungsi untuk menambahkan versi (waktu perubahan file) pada URL aset agar browser memuat berkas terbaru.
     $assetV = fn (string $path) => asset($path) . '?v=' . (file_exists(public_path($path)) ? filemtime(public_path($path)) : time());
 @endphp
-{{-- Memuat skrip sidebar, antarmuka, presensi, verifikasi wajah, dan aplikasi, serta Alpine.js dan stylesheet aplikasi dan Tailwind dengan penanda versi aset. --}}
+{{-- Memuat skrip sidebar, antarmuka, presensi, verifikasi wajah, liveness detection, dan aplikasi, serta Alpine.js dan stylesheet aplikasi dan Tailwind dengan penanda versi aset. --}}
 <script src="{{ $assetV('assets/js/sidebar.js') }}" defer></script>
 
 <script src="{{ $assetV('assets/js/ui.js') }}" defer></script>
 <script src="{{ $assetV('assets/js/presensi.js') }}" defer></script>
 <script src="{{ $assetV('assets/js/face-verifier.js') }}" defer></script>
+<script src="{{ $assetV('assets/js/liveness-verifier.js') }}" defer></script>
 <script src="{{ $assetV('assets/js/app.js') }}" defer></script>
 <script src="{{ $assetV('assets/js/alpinejs.min.js') }}" defer></script>
 <link rel="stylesheet" href="{{ $assetV('assets/css/app.css') }}">

@@ -19,10 +19,13 @@ use Illuminate\Support\Facades\Route;
 // Mengarahkan pengguna ke halaman login ketika membuka halaman utama.
 Route::get('/', fn () => redirect()->route('login'));
 
-// Menampilkan halaman login untuk pengguna yang belum masuk ke sistem.
-Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
-// Menangani proses login dengan pembatasan percobaan (throttle login) untuk mencegah tebakan password berulang.
-Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login')->name('login.submit');
+// Membatasi halaman login hanya untuk tamu (belum login); pengguna yang sudah login otomatis diarahkan ke halaman utama sesuai role (lihat RedirectIfAuthenticated) sehingga tombol Back dari dashboard/presensi tidak menampilkan form login lagi.
+Route::middleware('guest')->group(function () {
+    // Menampilkan halaman login untuk pengguna yang belum masuk ke sistem.
+    Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+    // Menangani proses login dengan pembatasan percobaan (throttle login) untuk mencegah tebakan password berulang.
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login')->name('login.submit');
+});
 // Menangani proses logout dan mengakhiri sesi pengguna.
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 

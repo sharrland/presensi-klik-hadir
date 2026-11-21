@@ -89,6 +89,9 @@
 
     // Menyediakan objek global FaceVerifier yang dipakai oleh halaman presensi dan form foto karyawan.
     window.FaceVerifier = {
+        // Menyediakan pemuatan pustaka dan model (sekali per halaman) agar dapat dipakai bersama oleh Liveness Detection (liveness-verifier.js).
+        muat: muatModel,
+
         // Menghitung sidik wajah dari foto presensi (File/Blob); tidak pernah melempar error karena kegagalan dikembalikan sebagai status.
         async hitungDescriptor(berkas) {
             try {

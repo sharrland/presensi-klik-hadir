@@ -10,6 +10,7 @@ use App\Models\Presensi;
 use App\Models\Shift;
 use App\Services\PresensiService;
 use App\Support\FaceRecognition;
+use App\Support\Liveness;
 use App\Support\ImageHash;
 use App\Support\LiburMendadak;
 use App\Support\Toast;
@@ -54,6 +55,8 @@ class PresensiController extends Controller
             'shiftSudahLewat' => $this->presensiService->shiftSudahLewat($karyawan),
             'shiftEfektif' => $this->presensiService->shiftEfektifUntuk($karyawan, $presensi),
             'pengaturan' => Pengaturan::aktif(),
+            // Menerbitkan tantangan Liveness Detection acak sekali pakai untuk halaman ini; hanya bila foto selfie diaktifkan karena liveness memeriksa video kamera yang dipakai mengambil foto.
+            'liveness' => Pengaturan::aktif()->gunakan_foto_selfie ? Liveness::terbitkan() : null,
             'bolehGaleri' => $karyawan->bolehGaleri(),
             'statusTampilan' => $presensi
                 ? $this->presensiService->statusTampilan($presensi)['status']
@@ -114,7 +117,9 @@ class PresensiController extends Controller
         // Menentukan status pengenalan wajah lalu menyimpan presensi masuk ke dalam tabel presensi.
         try {
             [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), $fotoPath !== null);
-            $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah);
+            // Menentukan status Liveness Detection dari hasil tantangan di kamera, dicocokkan dengan sidik wajah foto; bersifat informasi dan tidak memblokir presensi.
+            [$statusLiveness, $tantanganLiveness] = Liveness::tentukan($request->input('liveness'), $request->input('face_descriptor'), $fotoPath !== null, $sumberFoto);
+            $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah, $statusLiveness, $tantanganLiveness);
         } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
             // Menangani kondisi ketika presensi tersimpan ganda akibat permintaan bersamaan, dengan menghapus foto yang baru diunggah.
             $this->hapusFotoPresensi($fotoPath);
@@ -188,7 +193,9 @@ class PresensiController extends Controller
         // Menentukan status pengenalan wajah lalu menyimpan presensi pulang ke dalam tabel presensi.
         try {
             [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), $fotoPath !== null);
-            $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah);
+            // Menentukan status Liveness Detection dari hasil tantangan di kamera, dicocokkan dengan sidik wajah foto; bersifat informasi dan tidak memblokir presensi.
+            [$statusLiveness, $tantanganLiveness] = Liveness::tentukan($request->input('liveness'), $request->input('face_descriptor'), $fotoPath !== null, $sumberFoto);
+            $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah, $statusLiveness, $tantanganLiveness);
         } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
             // Menangani kondisi ketika presensi tersimpan ganda akibat permintaan bersamaan, dengan menghapus foto yang baru diunggah.
             $this->hapusFotoPresensi($fotoPath);

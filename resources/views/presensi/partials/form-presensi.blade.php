@@ -6,7 +6,7 @@
     Parameter: $aksi (URL route tujuan), $label (teks tombol), $ikon (ikon tombol), $tombolKelas (kelas warna tombol).
 --}}
 <form method="POST" action="{{ $aksi }}" enctype="multipart/form-data"
-    x-data='presensiForm({{ $pengaturan->gunakan_radius_lokasi ? 'true' : 'false' }}, {{ $pengaturan->gunakan_foto_selfie ? 'true' : 'false' }}, {{ ($bolehGaleri ?? false) ? 'true' : 'false' }}, @json(['lat' => $pengaturan->latitude, 'lon' => $pengaturan->longitude, 'radius' => $pengaturan->radiusMeter()]))'
+    x-data='presensiForm({{ $pengaturan->gunakan_radius_lokasi ? 'true' : 'false' }}, {{ $pengaturan->gunakan_foto_selfie ? 'true' : 'false' }}, {{ ($bolehGaleri ?? false) ? 'true' : 'false' }}, @json(['lat' => $pengaturan->latitude, 'lon' => $pengaturan->longitude, 'radius' => $pengaturan->radiusMeter()]), @json($liveness ?? null))'
     @submit.prevent="kirim()">
     @csrf
     {{-- Menyediakan hidden input untuk mengirim koordinat GPS (latitude, longitude, accuracy) bersama form. --}}
@@ -43,6 +43,12 @@
             <div x-show="kameraAktif" x-cloak>
                 <div class="relative rounded-xl overflow-hidden bg-black aspect-[3/4] sm:aspect-video">
                     <video x-ref="video" autoplay playsinline muted class="w-full h-full object-cover [transform:scaleX(-1)]"></video>
+                    {{-- Menampilkan arahan Liveness Detection (misalnya "Kedipkan mata 2 kali") di atas kamera beserta hasilnya; hasil hanya informasi untuk admin sehingga tombol Ambil Foto tetap dapat dipakai kapan saja. --}}
+                    <div x-show="livenessTantangan && livenessUI.pesan" x-cloak role="status" aria-live="polite" class="absolute inset-x-0 top-0 p-3 flex justify-center pointer-events-none">
+                        <span class="text-caption font-semibold text-white px-3 py-2 rounded-full text-center"
+                            :class="livenessUI.tahap === 'lolos' ? 'bg-success/90' : (livenessUI.tahap === 'tidak_didukung' ? 'bg-black/60' : 'bg-primary/90')"
+                            x-text="livenessUI.pesan"></span>
+                    </div>
                 </div>
                 <div class="flex items-center justify-center gap-3 mt-3">
                     <button type="button" @click="tutupKamera()" class="border border-outline-variant text-secondary font-semibold text-caption px-4 py-2.5 rounded-full hover:bg-surface-container-low transition-all">

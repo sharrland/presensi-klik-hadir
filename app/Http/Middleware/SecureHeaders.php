@@ -48,10 +48,13 @@ class SecureHeaders
 
         // Menentukan jenis konten response untuk membedakan halaman HTML dari berkas gambar/unduhan.
         $tipe = (string) $response->headers->get('Content-Type');
-        // Melarang penyimpanan cache browser untuk halaman HTML setelah login karena berisi data pribadi, agar tombol Back setelah logout tidak menampilkan halaman lama;
-        // berkas gambar/unduhan (foto presensi, bukti) tidak ikut dibatasi agar tetap boleh di-cache.
-        if ($request->hasSession() && $request->session()->has('auth_user') && str_starts_with($tipe, 'text/html')) {
-            $response->headers->set('Cache-Control', 'no-store, private');
+        // Melarang penyimpanan cache browser (termasuk back/forward cache) untuk SEMUA halaman HTML, baik halaman setelah login yang berisi data pribadi maupun halaman tamu (login) dan halaman error.
+        // Dengan begitu tombol Back tidak menampilkan halaman lama: setelah logout tidak ada halaman privat yang muncul, setelah login tidak kembali ke form login yang usang, dan setelah data berhasil dikirim form tidak tampil lagi lengkap dengan isian sebelumnya (lihat juga pageshow pada public/assets/js/app.js).
+        // Sebelumnya header ini hanya dikirim bila sesi login ada, sehingga halaman login dan halaman error masih bisa di-cache; berkas gambar/unduhan (foto presensi, bukti) tidak ikut dibatasi agar tetap boleh di-cache.
+        if (str_starts_with($tipe, 'text/html')) {
+            $response->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0, private');
+            $response->headers->set('Pragma', 'no-cache');
+            $response->headers->set('Expires', '0');
         }
 
         return $response;

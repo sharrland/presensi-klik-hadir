@@ -12,7 +12,7 @@ class Presensi extends Model
     protected $primaryKey = 'id_presensi';
     public $timestamps = true;
 
-    // Menentukan kolom yang boleh diisi secara massal untuk data Presensi, meliputi jam masuk dan pulang, status, keterlambatan, foto, hasil verifikasi wajah, koordinat lokasi, salinan jadwal shift, serta jejak koreksi admin.
+    // Menentukan kolom yang boleh diisi secara massal untuk data Presensi, meliputi jam masuk dan pulang, status, keterlambatan, foto, hasil verifikasi wajah dan liveness, koordinat lokasi, salinan jadwal shift, serta jejak koreksi admin.
     protected $fillable = [
         'id_karyawan', 'id_shift', 'tanggal', 'jam_masuk', 'jam_pulang',
         'menit_terlambat', 'status', 'keterangan',
@@ -20,6 +20,8 @@ class Presensi extends Model
         'foto_pulang', 'sumber_foto_pulang', 'phash_foto_pulang', 'foto_pulang_mirip_sebelumnya', 'latitude_pulang', 'longitude_pulang',
         'jadwal_masuk', 'jadwal_pulang',
         'status_wajah_masuk', 'jarak_wajah_masuk', 'status_wajah_pulang', 'jarak_wajah_pulang',
+        // Menyimpan hasil Liveness Detection (status dan jenis tantangan) untuk foto presensi masuk dan pulang.
+        'status_liveness_masuk', 'tantangan_liveness_masuk', 'status_liveness_pulang', 'tantangan_liveness_pulang',
         // Menyimpan jejak audit koreksi oleh admin, yaitu pengguna (id_user) yang mengoreksi beserta waktunya.
         'dikoreksi_oleh', 'dikoreksi_pada',
     ];

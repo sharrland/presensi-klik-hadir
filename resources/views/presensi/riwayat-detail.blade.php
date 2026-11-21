@@ -187,6 +187,12 @@
                             <x-status-wajah :status="$presensi->status_wajah_masuk" :jarak="$presensi->jarak_wajah_masuk" />
                         </div>
                     @endif
+                    {{-- Menampilkan hasil Liveness Detection foto presensi masuk di bawah hasil Face Recognition. --}}
+                    @if($presensi->status_liveness_masuk)
+                        <div class="mt-1.5">
+                            <x-status-liveness :status="$presensi->status_liveness_masuk" :tantangan="$presensi->tantangan_liveness_masuk" />
+                        </div>
+                    @endif
                 @else
                     {{-- Menampilkan placeholder ketika foto presensi masuk tidak tersedia. --}}
                     <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
@@ -262,6 +268,12 @@
                     @if($presensi->status_wajah_pulang)
                         <div class="mt-1.5">
                             <x-status-wajah :status="$presensi->status_wajah_pulang" :jarak="$presensi->jarak_wajah_pulang" />
+                        </div>
+                    @endif
+                    {{-- Menampilkan hasil Liveness Detection foto presensi pulang di bawah hasil Face Recognition. --}}
+                    @if($presensi->status_liveness_pulang)
+                        <div class="mt-1.5">
+                            <x-status-liveness :status="$presensi->status_liveness_pulang" :tantangan="$presensi->tantangan_liveness_pulang" />
                         </div>
                     @endif
                 @else
