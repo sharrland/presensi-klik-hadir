@@ -19,7 +19,7 @@ class Izin extends Model
     // Menentukan kolom yang boleh diisi secara massal untuk data pengajuan Izin/Sakit/Cuti/Lembur, meliputi jenis, durasi, periode tanggal dan jam, alasan, bukti, status, shift, serta jejak keputusan.
     protected $fillable = [
         'id_karyawan', 'jenis', 'durasi', 'tanggal_mulai', 'tanggal_selesai', 'jam_mulai', 'jam_selesai',
-        'alasan', 'bukti', 'bukti_nama_file', 'status',
+        'alasan', 'bukti', 'bukti_nama_file', 'bukti_diarsipkan_pada', 'status',
         'id_shift',
         // Menyimpan jejak audit keputusan, yaitu pengguna (id_user) yang menyetujui atau menolak pengajuan beserta waktunya.
         'diputuskan_oleh', 'diputuskan_pada',
@@ -30,6 +30,7 @@ class Izin extends Model
         'tanggal_mulai' => 'date',
         'tanggal_selesai' => 'date',
         'diputuskan_pada' => 'datetime',
+        'bukti_diarsipkan_pada' => 'datetime',
     ];
 
     // Mengambil data karyawan yang mengajukan izin ini.
@@ -128,6 +129,19 @@ class Izin extends Model
                 'versi' => substr(md5($p), 0, 12),
             ];
         }, $path, array_keys($path));
+    }
+
+    // Mengambil nama file asli bukti yang berkasnya sudah diarsipkan (dihapus sesuai masa simpan); daftar kosong apabila bukti belum diarsipkan atau masih memiliki berkas.
+    // Nama file asli tetap tersimpan setelah diarsipkan sehingga tampilan dapat menunjukkan bukti apa yang pernah dilampirkan.
+    public function buktiDiarsipkan(): array
+    {
+        if (! $this->bukti_diarsipkan_pada || self::uraiDaftar($this->bukti) !== []) {
+            return [];
+        }
+
+        $nama = self::uraiDaftar($this->bukti_nama_file);
+
+        return $nama === [] ? ['Bukti pengajuan'] : $nama;
     }
 
     // Menentukan apakah pengajuan Lembur ini sudah melewati batas 24 jam sejak tanggal lembur, dihitung dari awal tanggal tersebut hingga awal hari berikutnya.

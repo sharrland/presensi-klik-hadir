@@ -9,7 +9,9 @@ use App\Models\Pengaturan;
 use App\Models\Presensi;
 use App\Models\Shift;
 use App\Services\PresensiService;
+use App\Support\ArsipFoto;
 use App\Support\FaceRecognition;
+use App\Support\KompresiGambar;
 use App\Support\Liveness;
 use App\Support\ImageHash;
 use App\Support\LiburMendadak;
@@ -105,6 +107,10 @@ class PresensiController extends Controller
 
         // Menyimpan foto presensi masuk ke storage privat apabila foto dikirim.
         $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/masuk', 'presensi_private') : null;
+        // Mengecilkan dan mengompres foto yang baru disimpan (sisi terpanjang dan kualitas dari config/foto.php) agar penyimpanan hemat; bila kompresi gagal, foto asli tetap dipakai.
+        if ($fotoPath) {
+            $fotoPath = KompresiGambar::kompresBerkasTersimpan('presensi_private', $fotoPath, (int) config('foto.sisi_presensi', 800), (int) config('foto.mutu_presensi', 72), (int) config('foto.target_presensi_kb', 100) * 1024);
+        }
 
         // Menentukan sumber foto (kamera atau galeri) berdasarkan data yang dikirim.
         $sumberFoto = $this->tentukanSumberFoto($request);
@@ -181,6 +187,10 @@ class PresensiController extends Controller
 
         // Menyimpan foto presensi pulang ke storage privat apabila foto dikirim.
         $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/pulang', 'presensi_private') : null;
+        // Mengecilkan dan mengompres foto yang baru disimpan (sisi terpanjang dan kualitas dari config/foto.php) agar penyimpanan hemat; bila kompresi gagal, foto asli tetap dipakai.
+        if ($fotoPath) {
+            $fotoPath = KompresiGambar::kompresBerkasTersimpan('presensi_private', $fotoPath, (int) config('foto.sisi_presensi', 800), (int) config('foto.mutu_presensi', 72), (int) config('foto.target_presensi_kb', 100) * 1024);
+        }
 
         // Menentukan sumber foto (kamera atau galeri) berdasarkan data yang dikirim.
         $sumberFoto = $this->tentukanSumberFoto($request);
@@ -642,7 +652,14 @@ class PresensiController extends Controller
         });
 
         // Menampilkan halaman riwayat presensi beserta role dan kondisi pengurutan.
-        return view('presensi.riwayat', ['presensi' => $presensi, 'role' => $role, 'sort' => $sort, 'dir' => $dir]);
+        // Menyertakan ringkasan pembersihan foto berkala untuk kartu informasi di atas tabel, hanya untuk admin.
+        return view('presensi.riwayat', [
+            'presensi' => $presensi,
+            'role' => $role,
+            'sort' => $sort,
+            'dir' => $dir,
+            'ringkasanArsip' => $role === 'admin' ? ArsipFoto::ringkasan() : null,
+        ]);
     }
 
     // Mengambil data izin penuh dan hari libur milik karyawan dengan memanfaatkan penyimpanan sementara agar tidak diambil berulang.

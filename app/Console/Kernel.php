@@ -13,6 +13,9 @@ class Kernel extends ConsoleKernel
     {
         // Menjalankan perintah presensi:tandai-alpha setiap jam untuk menandai karyawan yang tidak melakukan presensi sebagai Alpha.
         $schedule->command('presensi:tandai-alpha')->hourly();
+
+        // Menjalankan perintah presensi:bersihkan-foto setiap hari Minggu pukul 02.00 untuk mengarsipkan foto presensi dan bukti izin yang melewati masa simpan; perintah hanya menghapus bila FOTO_ARSIP_AKTIF=true dan tidak berjalan ganda bila proses sebelumnya belum selesai.
+        $schedule->command('presensi:bersihkan-foto')->weeklyOn(0, '02:00')->withoutOverlapping();
     }
 
     // Memuat seluruh perintah Artisan yang tersedia pada aplikasi.

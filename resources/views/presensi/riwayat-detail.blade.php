@@ -143,62 +143,63 @@
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-2">Foto Presensi Masuk</p>
-                {{-- Menampilkan foto presensi masuk sebagai gambar yang dapat diklik untuk membuka pratinjau; bila foto belum ada, menampilkan placeholder. --}}
-                @if($presensi->foto_masuk)
-                    <div x-data="{ previewFotoMasuk: false }">
-                        <button type="button" @click="previewFotoMasuk = true" title="Lihat foto ukuran penuh" class="block">
-                            <img src="{{ route('presensi.foto', [$presensi, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-32 h-32 object-cover rounded-xl border border-outline-variant/30 hover:opacity-90 transition-opacity">
-                        </button>
-                        {{-- Menampilkan modal pratinjau foto presensi masuk ukuran penuh yang dapat ditutup melalui tombol Tutup, klik di luar modal, atau tombol Escape. --}}
-                        <div x-show="previewFotoMasuk" x-cloak @keydown.escape.window="previewFotoMasuk = false" @click.self="previewFotoMasuk = false"
-                            class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                            <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
-                                <div class="flex items-center justify-between gap-4 mb-3">
-                                    <p class="text-body-md font-semibold">Foto Presensi Masuk</p>
-                                    <button type="button" @click="previewFotoMasuk = false" title="Tutup"
-                                        class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
-                                        <span class="material-symbols-outlined">close</span>
-                                    </button>
+                {{-- Menampilkan foto presensi masuk (dapat diklik untuk pratinjau) atau kotak abu-abu "Sudah diarsipkan" bila berkasnya sudah dihapus sesuai masa simpan, dengan badge status tersusun vertikal di sampingnya. --}}
+                <div class="flex flex-wrap items-start gap-3">
+                    @if($presensi->foto_masuk)
+                        <div x-data="{ previewFotoMasuk: false }">
+                            <button type="button" @click="previewFotoMasuk = true" title="Lihat foto ukuran penuh" class="block">
+                                <img src="{{ route('presensi.foto', [$presensi, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-32 h-32 object-cover rounded-xl border border-outline-variant/30 hover:opacity-90 transition-opacity">
+                            </button>
+                            {{-- Menampilkan modal pratinjau foto presensi masuk ukuran penuh yang dapat ditutup melalui tombol Tutup, klik di luar modal, atau tombol Escape. --}}
+                            <div x-show="previewFotoMasuk" x-cloak @keydown.escape.window="previewFotoMasuk = false" @click.self="previewFotoMasuk = false"
+                                class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+                                <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
+                                    <div class="flex items-center justify-between gap-4 mb-3">
+                                        <p class="text-body-md font-semibold">Foto Presensi Masuk</p>
+                                        <button type="button" @click="previewFotoMasuk = false" title="Tutup"
+                                            class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
+                                            <span class="material-symbols-outlined">close</span>
+                                        </button>
+                                    </div>
+                                    <img src="{{ route('presensi.foto', [$presensi, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-full h-auto rounded-xl">
                                 </div>
-                                <img src="{{ route('presensi.foto', [$presensi, 'masuk']) }}" alt="Foto Presensi Masuk" class="w-full h-auto rounded-xl">
                             </div>
                         </div>
-                    </div>
-                    {{-- Menampilkan badge asal foto (Kamera/Galeri) di bawah foto presensi, serta peringatan ketika foto terdeteksi mirip foto sebelumnya milik karyawan; keduanya hanya penanda untuk ditinjau, bukan bukti pasti kecurangan (lihat App\Support\ImageHash). --}}
-                    <div class="flex flex-wrap items-center gap-1.5 mt-2">
-                        @if($presensi->sumber_foto_masuk === 'galeri')
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
-                                <span class="material-symbols-outlined text-[14px]">image</span> Dari Galeri
-                            </span>
-                        @elseif($presensi->sumber_foto_masuk === 'kamera')
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-success bg-success/10 px-2 py-0.5 rounded-full">
-                                <span class="material-symbols-outlined text-[14px]">photo_camera</span> Dari Kamera
-                            </span>
-                        @endif
-                        @if($presensi->foto_masuk_mirip_sebelumnya)
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
-                                <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
-                            </span>
-                        @endif
-                    </div>
-                    {{-- Menampilkan hasil Face Recognition foto presensi masuk di bawah informasi asal foto. --}}
-                    @if($presensi->status_wajah_masuk)
-                        <div class="mt-1.5">
-                            <x-status-wajah :status="$presensi->status_wajah_masuk" :jarak="$presensi->jarak_wajah_masuk" />
+                    @elseif($presensi->foto_masuk_diarsipkan_pada)
+                        {{-- Menampilkan kotak abu-abu pengganti foto yang sudah diarsipkan beserta tanggal arsipnya. --}}
+                        <x-foto-arsip :tanggal="$presensi->foto_masuk_diarsipkan_pada" />
+                    @else
+                        {{-- Menampilkan placeholder ketika foto presensi masuk memang tidak tersedia. --}}
+                        <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
+                            <span class="material-symbols-outlined text-4xl">image</span>
                         </div>
                     @endif
-                    {{-- Menampilkan hasil Liveness Detection foto presensi masuk di bawah hasil Face Recognition. --}}
-                    @if($presensi->status_liveness_masuk)
-                        <div class="mt-1.5">
-                            <x-status-liveness :status="$presensi->status_liveness_masuk" :tantangan="$presensi->tantangan_liveness_masuk" />
+                    {{-- Menampilkan badge asal foto (Kamera/Galeri), peringatan mirip foto lama, hasil Face Recognition, dan hasil Liveness Detection secara vertikal di samping foto; seluruhnya hanya penanda untuk ditinjau, bukan bukti pasti kecurangan, dan tetap tampil setelah foto diarsipkan. --}}
+                    @if($presensi->foto_masuk || $presensi->foto_masuk_diarsipkan_pada)
+                        <div class="flex flex-col items-start gap-1.5">
+                            @if($presensi->sumber_foto_masuk === 'galeri')
+                                <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
+                                    <span class="material-symbols-outlined text-[14px]">image</span> Dari Galeri
+                                </span>
+                            @elseif($presensi->sumber_foto_masuk === 'kamera')
+                                <span class="inline-flex items-center gap-1 text-caption font-semibold text-success bg-success/10 px-2 py-0.5 rounded-full">
+                                    <span class="material-symbols-outlined text-[14px]">photo_camera</span> Dari Kamera
+                                </span>
+                            @endif
+                            @if($presensi->foto_masuk_mirip_sebelumnya)
+                                <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
+                                    <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
+                                </span>
+                            @endif
+                            @if($presensi->status_wajah_masuk)
+                                <x-status-wajah :status="$presensi->status_wajah_masuk" :jarak="$presensi->jarak_wajah_masuk" />
+                            @endif
+                            @if($presensi->status_liveness_masuk)
+                                <x-status-liveness :status="$presensi->status_liveness_masuk" :tantangan="$presensi->tantangan_liveness_masuk" />
+                            @endif
                         </div>
                     @endif
-                @else
-                    {{-- Menampilkan placeholder ketika foto presensi masuk tidak tersedia. --}}
-                    <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
-                        <span class="material-symbols-outlined text-4xl">image</span>
-                    </div>
-                @endif
+                </div>
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Lokasi Tercatat (Presensi Masuk)</p>
@@ -226,62 +227,63 @@
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-2">Foto Presensi Pulang</p>
-                {{-- Menampilkan foto presensi pulang sebagai gambar yang dapat diklik untuk membuka pratinjau; bila foto belum ada, menampilkan placeholder. --}}
-                @if($presensi->foto_pulang)
-                    <div x-data="{ previewFotoPulang: false }">
-                        <button type="button" @click="previewFotoPulang = true" title="Lihat foto ukuran penuh" class="block">
-                            <img src="{{ route('presensi.foto', [$presensi, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-32 h-32 object-cover rounded-xl border border-outline-variant/30 hover:opacity-90 transition-opacity">
-                        </button>
-                        {{-- Menampilkan modal pratinjau foto presensi pulang ukuran penuh yang dapat ditutup melalui tombol Tutup, klik di luar modal, atau tombol Escape. --}}
-                        <div x-show="previewFotoPulang" x-cloak @keydown.escape.window="previewFotoPulang = false" @click.self="previewFotoPulang = false"
-                            class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-                            <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
-                                <div class="flex items-center justify-between gap-4 mb-3">
-                                    <p class="text-body-md font-semibold">Foto Presensi Pulang</p>
-                                    <button type="button" @click="previewFotoPulang = false" title="Tutup"
-                                        class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
-                                        <span class="material-symbols-outlined">close</span>
-                                    </button>
+                {{-- Menampilkan foto presensi pulang (dapat diklik untuk pratinjau) atau kotak abu-abu "Sudah diarsipkan" bila berkasnya sudah dihapus sesuai masa simpan, dengan badge status tersusun vertikal di sampingnya. --}}
+                <div class="flex flex-wrap items-start gap-3">
+                    @if($presensi->foto_pulang)
+                        <div x-data="{ previewFotoPulang: false }">
+                            <button type="button" @click="previewFotoPulang = true" title="Lihat foto ukuran penuh" class="block">
+                                <img src="{{ route('presensi.foto', [$presensi, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-32 h-32 object-cover rounded-xl border border-outline-variant/30 hover:opacity-90 transition-opacity">
+                            </button>
+                            {{-- Menampilkan modal pratinjau foto presensi pulang ukuran penuh yang dapat ditutup melalui tombol Tutup, klik di luar modal, atau tombol Escape. --}}
+                            <div x-show="previewFotoPulang" x-cloak @keydown.escape.window="previewFotoPulang = false" @click.self="previewFotoPulang = false"
+                                class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+                                <div class="bg-surface-container-lowest rounded-2xl max-w-2xl w-full max-h-[90vh] overflow-auto p-4 relative">
+                                    <div class="flex items-center justify-between gap-4 mb-3">
+                                        <p class="text-body-md font-semibold">Foto Presensi Pulang</p>
+                                        <button type="button" @click="previewFotoPulang = false" title="Tutup"
+                                            class="shrink-0 w-9 h-9 rounded-full bg-surface-container hover:bg-surface-container-high flex items-center justify-center">
+                                            <span class="material-symbols-outlined">close</span>
+                                        </button>
+                                    </div>
+                                    <img src="{{ route('presensi.foto', [$presensi, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-full h-auto rounded-xl">
                                 </div>
-                                <img src="{{ route('presensi.foto', [$presensi, 'pulang']) }}" alt="Foto Presensi Pulang" class="w-full h-auto rounded-xl">
                             </div>
                         </div>
-                    </div>
-                    {{-- Menampilkan badge asal foto presensi pulang dan peringatan kemiripan foto dengan aturan yang sama seperti pada foto presensi masuk. --}}
-                    <div class="flex flex-wrap items-center gap-1.5 mt-2">
-                        @if($presensi->sumber_foto_pulang === 'galeri')
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
-                                <span class="material-symbols-outlined text-[14px]">image</span> Dari Galeri
-                            </span>
-                        @elseif($presensi->sumber_foto_pulang === 'kamera')
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-success bg-success/10 px-2 py-0.5 rounded-full">
-                                <span class="material-symbols-outlined text-[14px]">photo_camera</span> Dari Kamera
-                            </span>
-                        @endif
-                        @if($presensi->foto_pulang_mirip_sebelumnya)
-                            <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
-                                <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
-                            </span>
-                        @endif
-                    </div>
-                    {{-- Menampilkan hasil Face Recognition foto presensi pulang di bawah informasi asal foto. --}}
-                    @if($presensi->status_wajah_pulang)
-                        <div class="mt-1.5">
-                            <x-status-wajah :status="$presensi->status_wajah_pulang" :jarak="$presensi->jarak_wajah_pulang" />
+                    @elseif($presensi->foto_pulang_diarsipkan_pada)
+                        {{-- Menampilkan kotak abu-abu pengganti foto yang sudah diarsipkan beserta tanggal arsipnya. --}}
+                        <x-foto-arsip :tanggal="$presensi->foto_pulang_diarsipkan_pada" />
+                    @else
+                        {{-- Menampilkan placeholder ketika foto presensi pulang memang tidak tersedia. --}}
+                        <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
+                            <span class="material-symbols-outlined text-4xl">image</span>
                         </div>
                     @endif
-                    {{-- Menampilkan hasil Liveness Detection foto presensi pulang di bawah hasil Face Recognition. --}}
-                    @if($presensi->status_liveness_pulang)
-                        <div class="mt-1.5">
-                            <x-status-liveness :status="$presensi->status_liveness_pulang" :tantangan="$presensi->tantangan_liveness_pulang" />
+                    {{-- Menampilkan badge asal foto (Kamera/Galeri), peringatan mirip foto lama, hasil Face Recognition, dan hasil Liveness Detection secara vertikal di samping foto; seluruhnya hanya penanda untuk ditinjau, bukan bukti pasti kecurangan, dan tetap tampil setelah foto diarsipkan. --}}
+                    @if($presensi->foto_pulang || $presensi->foto_pulang_diarsipkan_pada)
+                        <div class="flex flex-col items-start gap-1.5">
+                            @if($presensi->sumber_foto_pulang === 'galeri')
+                                <span class="inline-flex items-center gap-1 text-caption font-semibold text-on-warning-container bg-warning-container/50 px-2 py-0.5 rounded-full">
+                                    <span class="material-symbols-outlined text-[14px]">image</span> Dari Galeri
+                                </span>
+                            @elseif($presensi->sumber_foto_pulang === 'kamera')
+                                <span class="inline-flex items-center gap-1 text-caption font-semibold text-success bg-success/10 px-2 py-0.5 rounded-full">
+                                    <span class="material-symbols-outlined text-[14px]">photo_camera</span> Dari Kamera
+                                </span>
+                            @endif
+                            @if($presensi->foto_pulang_mirip_sebelumnya)
+                                <span class="inline-flex items-center gap-1 text-caption font-semibold text-error bg-error/10 px-2 py-0.5 rounded-full" title="Foto ini terdeteksi mirip dengan salah satu foto presensi sebelumnya milik karyawan ini - periksa manual, ini bukan bukti pasti kecurangan.">
+                                    <span class="material-symbols-outlined text-[14px]">warning</span> Mirip Foto Lama
+                                </span>
+                            @endif
+                            @if($presensi->status_wajah_pulang)
+                                <x-status-wajah :status="$presensi->status_wajah_pulang" :jarak="$presensi->jarak_wajah_pulang" />
+                            @endif
+                            @if($presensi->status_liveness_pulang)
+                                <x-status-liveness :status="$presensi->status_liveness_pulang" :tantangan="$presensi->tantangan_liveness_pulang" />
+                            @endif
                         </div>
                     @endif
-                @else
-                    {{-- Menampilkan placeholder ketika foto presensi pulang tidak tersedia. --}}
-                    <div class="w-32 h-32 rounded-xl bg-surface-container-low flex items-center justify-center text-on-surface-variant/40">
-                        <span class="material-symbols-outlined text-4xl">image</span>
-                    </div>
-                @endif
+                </div>
             </div>
             <div>
                 <p class="text-caption text-on-surface-variant mb-1">Lokasi Tercatat (Presensi Pulang)</p>

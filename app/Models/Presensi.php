@@ -22,6 +22,8 @@ class Presensi extends Model
         'status_wajah_masuk', 'jarak_wajah_masuk', 'status_wajah_pulang', 'jarak_wajah_pulang',
         // Menyimpan hasil Liveness Detection (status dan jenis tantangan) untuk foto presensi masuk dan pulang.
         'status_liveness_masuk', 'tantangan_liveness_masuk', 'status_liveness_pulang', 'tantangan_liveness_pulang',
+        // Menyimpan hash SHA-256 berkas foto dan waktu berkas foto diarsipkan (dihapus sesuai masa simpan) untuk presensi masuk dan pulang.
+        'sha256_foto_masuk', 'sha256_foto_pulang', 'foto_masuk_diarsipkan_pada', 'foto_pulang_diarsipkan_pada',
         // Menyimpan jejak audit koreksi oleh admin, yaitu pengguna (id_user) yang mengoreksi beserta waktunya.
         'dikoreksi_oleh', 'dikoreksi_pada',
     ];
@@ -34,6 +36,8 @@ class Presensi extends Model
         'jadwal_masuk' => 'datetime',
         'jadwal_pulang' => 'datetime',
         'dikoreksi_pada' => 'datetime',
+        'foto_masuk_diarsipkan_pada' => 'datetime',
+        'foto_pulang_diarsipkan_pada' => 'datetime',
         'foto_masuk_mirip_sebelumnya' => 'boolean',
         'foto_pulang_mirip_sebelumnya' => 'boolean',
     ];

@@ -161,6 +161,8 @@
                                         @endif
                                     @endforeach
                                 </div>
+                            @elseif($row['izin'] && count($row['izin']->buktiDiarsipkan()) > 0)
+                                Bukti sudah diarsipkan
                             @else
                                 Tidak ada bukti
                             @endif

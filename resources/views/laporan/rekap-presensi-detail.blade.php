@@ -214,6 +214,9 @@
                                             </div>
                                         @endforeach
                                     </div>
+                                @elseif($row['izin'] && count($row['izin']->buktiDiarsipkan()) > 0)
+                                    {{-- Menampilkan kotak abu-abu "Diarsipkan" pengganti bukti yang berkasnya sudah dihapus sesuai masa simpan. --}}
+                                    <x-foto-arsip ukuran="kecil" :tanggal="$row['izin']->bukti_diarsipkan_pada" />
                                 @else
                                     <span class="text-on-surface-variant">Tidak ada bukti</span>
                                 @endif

@@ -6,7 +6,28 @@
 
 {{-- Menampilkan pesan informasi ketika pengajuan tidak memiliki bukti. --}}
 @if(count($daftarBukti) === 0)
-    <p class="text-body-md text-on-surface-variant">Tidak ada bukti</p>
+    @php
+        // Mengambil nama file bukti yang sudah diarsipkan (berkasnya dihapus sesuai masa simpan) untuk ditampilkan sebagai kotak abu-abu.
+        $buktiArsip = isset($izin) && $izin ? $izin->buktiDiarsipkan() : [];
+    @endphp
+    @if(count($buktiArsip) > 0)
+        {{-- Menampilkan setiap bukti yang sudah diarsipkan dengan ikon abu-abu, nama file asli, dan tanggal arsip; berkasnya tidak dapat dibuka lagi. --}}
+        <div class="space-y-2">
+            @foreach($buktiArsip as $namaArsip)
+                <div class="flex items-center gap-2">
+                    <span class="shrink-0 w-8 h-8 flex items-center justify-center rounded-lg bg-surface-container-low border border-dashed border-outline-variant text-on-surface-variant/60">
+                        <span class="material-symbols-outlined text-lg">image</span>
+                    </span>
+                    <div class="min-w-0">
+                        <p class="truncate text-body-md text-on-surface-variant">{{ $namaArsip }}</p>
+                        <p class="text-caption text-on-surface-variant/70">Sudah diarsipkan &middot; {{ $izin->bukti_diarsipkan_pada->translatedFormat('d M Y') }}</p>
+                    </div>
+                </div>
+            @endforeach
+        </div>
+    @else
+        <p class="text-body-md text-on-surface-variant">Tidak ada bukti</p>
+    @endif
 @else
     {{-- Menampilkan daftar bukti beserta modal pratinjau; pratinjau ditutup menggunakan tombol Escape. --}}
     <div x-data="{ pratinjau: null }" @keydown.escape.window="pratinjau = null" class="space-y-2">

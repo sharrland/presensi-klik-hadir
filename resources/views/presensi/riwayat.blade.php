@@ -7,6 +7,11 @@
 <x-page-header title="Riwayat Presensi" subtitle="{{ $role === 'admin' ? 'Riwayat presensi seluruh karyawan' : 'Riwayat presensi Anda' }}"
     :breadcrumb="[['label' => 'Presensi'], ['label' => 'Riwayat Presensi']]" />
 
+{{-- Menampilkan kartu informasi pembersihan foto berkala di atas tabel riwayat, hanya untuk admin. --}}
+@if($role === 'admin' && !empty($ringkasanArsip))
+    <x-info-arsip-foto :ringkasan="$ringkasanArsip" class="mb-4" />
+@endif
+
 {{-- Menampilkan card pembungkus filter, tabel, dan navigasi halaman riwayat presensi. --}}
 <div class="bg-surface-container-lowest rounded-2xl border border-outline-variant/30 shadow-sm overflow-hidden">
     {{-- Menyediakan pencarian, filter rentang tanggal (khusus desktop), dan filter berdasarkan status presensi; hasil diperbarui otomatis ketika nilainya berubah. --}}

@@ -46,15 +46,15 @@ document.addEventListener('alpine:init', () => {
                 this.sinkronkanBukti();
             }
         },
-        // Mengecilkan gambar (sisi terpanjang maksimal 1600px, JPEG) hingga di bawah batas ukuran per gambar; gambar yang sudah kecil dibiarkan apa adanya, dan bila gambar tidak dapat diproses di browser, file asli dikembalikan untuk diperiksa batas ukurannya.
+        // Mengecilkan gambar bukti (sisi terpanjang maksimal 1400px, JPEG, target sekitar 700 KB) agar penyimpanan hemat; JPEG yang sudah kecil (maksimal 300 KB) dibiarkan apa adanya sedangkan PNG selalu dikonversi ke JPEG, dan bila gambar tidak dapat diproses di browser, file asli dikembalikan untuk diperiksa batas ukurannya.
         async kecilkanGambar(file) {
-            const target = Math.min(this.maksUkuranBukti * 0.9, 2.5 * 1024 * 1024);
+            const target = Math.min(this.maksUkuranBukti * 0.9, 700 * 1024);
             const tandai = (berkas) => { berkas.__asal = file.name + file.size + file.lastModified; return berkas; };
-            if (file.size <= Math.min(target, 800 * 1024)) return tandai(file);
+            if (file.type === 'image/jpeg' && file.size <= 300 * 1024) return tandai(file);
             try {
                 const bmp = await createImageBitmap(file);
-                let skala = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
-                let mutu = 0.82;
+                let skala = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
+                let mutu = 0.8;
                 let blob = null;
                 for (let percobaan = 0; percobaan < 8; percobaan++) {
                     const kanvas = document.createElement('canvas');
@@ -694,14 +694,16 @@ document.addEventListener('alpine:init', () => {
             // Mengambil hasil pengukuran liveness pada saat foto diambil, sebelum kamera ditutup, untuk dikirim bersama presensi.
             this.livenessHasil = this._livenessSesi ? this._livenessSesi.ambilHasil() : null;
 
+            // Mengecilkan foto kamera (sisi terpanjang maksimal 800 px) agar ukuran file kecil; Face Recognition memakai kanvas 640 px sehingga akurasinya tidak terpengaruh.
+            const skala = Math.min(1, 800 / Math.max(video.videoWidth, video.videoHeight));
             const canvas = document.createElement('canvas');
-            canvas.width = video.videoWidth;
-            canvas.height = video.videoHeight;
+            canvas.width = Math.max(1, Math.round(video.videoWidth * skala));
+            canvas.height = Math.max(1, Math.round(video.videoHeight * skala));
             const ctx = canvas.getContext('2d');
             // Membalik arah gambar secara horizontal agar foto yang tersimpan sesuai arah sebenarnya, karena tampilan video di layar sudah dibalik seperti cermin melalui CSS.
             ctx.translate(canvas.width, 0);
             ctx.scale(-1, 1);
-            ctx.drawImage(video, 0, 0);
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
 
             canvas.toBlob((blob) => {
                 // Memastikan proses pengambilan gambar dari kamera menghasilkan data foto sebelum disimpan.
@@ -709,11 +711,11 @@ document.addEventListener('alpine:init', () => {
                 this.setFoto(new File([blob], 'selfie-presensi.jpg', { type: 'image/jpeg' }));
                 this.sumberFoto = 'kamera';
                 this.tutupKamera();
-            }, 'image/jpeg', 0.9);
+            }, 'image/jpeg', 0.72);
         },
 
-        // Mengecilkan foto (sisi terpanjang maksimal 1280 px) dan mengonversinya ke JPEG: foto langsung dari kamera HP sering berukuran besar sehingga melewati batas ukuran server, sedangkan hasil konversi jauh lebih kecil, formatnya selalu JPEG (menghindari penolakan format seperti HEIC), dan metadata EXIF ikut terbuang.
-        async kecilkanFoto(file, sisiMaks = 1280, kualitas = 0.85) {
+        // Mengecilkan foto (sisi terpanjang maksimal 800 px) dan mengonversinya ke JPEG: foto langsung dari kamera HP sering berukuran besar sehingga melewati batas ukuran server, sedangkan hasil konversi jauh lebih kecil, formatnya selalu JPEG (menghindari penolakan format seperti HEIC), dan metadata EXIF ikut terbuang.
+        async kecilkanFoto(file, sisiMaks = 800, kualitas = 0.72) {
             const gambar = await muatGambar(file);
             const lebar = gambar.width || gambar.naturalWidth;
             const tinggi = gambar.height || gambar.naturalHeight;

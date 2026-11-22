@@ -568,7 +568,27 @@ class PresensiService
             $atribut = array_diff_key($atribut, array_flip($kolomLiveness));
         }
 
+        // Memeriksa kolom hash foto (migrasi arsip foto) secara terpisah agar kolom lain tidak ikut terbuang bila migrasi arsip belum dijalankan.
+        $kolomHash = ['sha256_foto_masuk', 'sha256_foto_pulang'];
+        if (! \App\Support\Skema::punya('presensi', $kolomHash)) {
+            $atribut = array_diff_key($atribut, array_flip($kolomHash));
+        }
+
         return $atribut;
+    }
+
+    // Menghitung hash SHA-256 berkas foto presensi pada storage privat; bernilai null bila tidak ada foto atau berkas tidak ditemukan.
+    private function hashBerkasFoto(?string $foto): ?string
+    {
+        if (! $foto) {
+            return null;
+        }
+
+        // Menegaskan bahwa disk adalah penyimpanan berkas lokal (FilesystemAdapter) yang memiliki metode path().
+        /** @var \Illuminate\Filesystem\FilesystemAdapter $disk */
+        $disk = \Illuminate\Support\Facades\Storage::disk('presensi_private');
+
+        return $disk->exists($foto) ? hash_file('sha256', $disk->path($foto)) : null;
     }
 
     // Menyimpan data Presensi Masuk karyawan pada waktu saat ini, sekaligus menentukan status Hadir atau Terlambat dan menghitung menit keterlambatan berdasarkan toleransi shift.
@@ -624,6 +644,8 @@ class PresensiService
                 // Menyimpan hasil Liveness Detection foto masuk beserta jenis tantangannya, bernilai null bila tidak ada foto; lihat App\Support\Liveness.
                 'status_liveness_masuk' => $statusLiveness,
                 'tantangan_liveness_masuk' => $tantanganLiveness,
+                // Menyimpan hash SHA-256 berkas foto masuk sebagai jejak keaslian yang tetap ada walaupun berkas fotonya kelak diarsipkan; bernilai null bila tidak ada foto.
+                'sha256_foto_masuk' => $this->hashBerkasFoto($foto),
                 'latitude_masuk' => $lat,
                 'longitude_masuk' => $lon,
                 // Menyimpan salinan jadwal jam masuk dan pulang target shift pada saat presensi terjadi, agar keterangan otomatis pada riwayat lama tidak berubah apabila jadwal shift diubah admin di kemudian hari.
@@ -685,6 +707,8 @@ class PresensiService
                     // Menyimpan hasil Liveness Detection foto pulang beserta jenis tantangannya, bernilai null bila tidak ada foto; lihat App\Support\Liveness.
                     'status_liveness_pulang' => $statusLiveness,
                     'tantangan_liveness_pulang' => $tantanganLiveness,
+                    // Menyimpan hash SHA-256 berkas foto pulang sebagai jejak keaslian yang tetap ada walaupun berkas fotonya kelak diarsipkan; bernilai null bila tidak ada foto.
+                    'sha256_foto_pulang' => $this->hashBerkasFoto($foto),
                     'latitude_pulang' => $lat,
                     'longitude_pulang' => $lon,
                 ]));
@@ -710,6 +734,8 @@ class PresensiService
                 // Menyimpan hasil Liveness Detection foto pulang beserta jenis tantangannya, bernilai null bila tidak ada foto; lihat App\Support\Liveness.
                 'status_liveness_pulang' => $statusLiveness,
                 'tantangan_liveness_pulang' => $tantanganLiveness,
+                // Menyimpan hash SHA-256 berkas foto pulang sebagai jejak keaslian yang tetap ada walaupun berkas fotonya kelak diarsipkan; bernilai null bila tidak ada foto.
+                'sha256_foto_pulang' => $this->hashBerkasFoto($foto),
                 'latitude_pulang' => $lat,
                 'longitude_pulang' => $lon,
             ]));

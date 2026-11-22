@@ -7,6 +7,7 @@ use App\Models\Izin;
 use App\Models\Karyawan;
 use App\Models\Presensi;
 use App\Models\Shift;
+use App\Support\KompresiGambar;
 use App\Support\SearchTerm;
 use App\Support\Toast;
 use Illuminate\Http\RedirectResponse;
@@ -472,8 +473,17 @@ class IzinController extends Controller
         $nama = [];
 
         foreach ($files as $file) {
-            $path[] = $file->store('izin/bukti', 'presensi_private');
-            $nama[] = $file->getClientOriginalName();
+            $tersimpan = $file->store('izin/bukti', 'presensi_private');
+            $namaAsli = $file->getClientOriginalName();
+
+            // Mengompres gambar bukti (sisi terpanjang dan ukuran target dari config/foto.php); bukti PNG diubah menjadi JPEG sehingga ekstensi nama file asli ikut disesuaikan.
+            $tersimpanBaru = KompresiGambar::kompresBerkasTersimpan('presensi_private', $tersimpan, (int) config('foto.sisi_bukti', 1400), (int) config('foto.mutu_bukti', 78), (int) config('foto.target_bukti_kb', 700) * 1024);
+            if ($tersimpanBaru !== $tersimpan) {
+                $namaAsli = preg_replace('/\.[^.]+$/', '', $namaAsli) . '.jpg';
+            }
+
+            $path[] = $tersimpanBaru;
+            $nama[] = $namaAsli;
         }
 
         return [$path, $nama];
