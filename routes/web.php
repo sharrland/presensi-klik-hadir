@@ -49,6 +49,8 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
         Route::get('/presensi', [PresensiController::class, 'index'])->name('presensi.index');
         Route::post('/presensi/masuk', [PresensiController::class, 'masuk'])->middleware('throttle:presensi')->name('presensi.masuk');
         Route::post('/presensi/pulang', [PresensiController::class, 'pulang'])->middleware('throttle:presensi')->name('presensi.pulang');
+        // Memeriksa Face Recognition dan Liveness Detection foto sebelum presensi dikirim (tidak menyimpan apa pun) dengan pembatasan permintaan tersendiri.
+        Route::post('/presensi/verifikasi', [PresensiController::class, 'verifikasi'])->middleware('throttle:30,1')->name('presensi.verifikasi');
     });
     // Membatasi akses pengelolaan hari libur hanya untuk admin.
     Route::middleware('role:admin')->group(function () {
@@ -122,3 +124,6 @@ Route::middleware(['auth.session', \App\Http\Middleware\TandaiAlphaOtomatis::cla
         Route::post('/setting/izin-galeri', [PengaturanController::class, 'izinGaleri'])->name('setting.izinGaleri');
     });
 });
+
+// UJI COBA SEMENTARA (hapus blok ini beserta berkas pendukungnya setelah evaluasi selesai; daftar berkas ada pada routes/uji-coba.php): memuat halaman Uji Coba Presensi khusus admin yang hanya dapat dibuka bila UJI_COBA_AKTIF=true.
+Route::middleware(['auth.session', 'role:admin'])->group(base_path('routes/uji-coba.php'));

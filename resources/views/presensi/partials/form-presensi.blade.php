@@ -6,7 +6,7 @@
     Parameter: $aksi (URL route tujuan), $label (teks tombol), $ikon (ikon tombol), $tombolKelas (kelas warna tombol).
 --}}
 <form method="POST" action="{{ $aksi }}" enctype="multipart/form-data"
-    x-data='presensiForm({{ $pengaturan->gunakan_radius_lokasi ? 'true' : 'false' }}, {{ $pengaturan->gunakan_foto_selfie ? 'true' : 'false' }}, {{ ($bolehGaleri ?? false) ? 'true' : 'false' }}, @json(['lat' => $pengaturan->latitude, 'lon' => $pengaturan->longitude, 'radius' => $pengaturan->radiusMeter()]), @json($liveness ?? null))'
+    x-data='presensiForm({{ $pengaturan->gunakan_radius_lokasi ? 'true' : 'false' }}, {{ $pengaturan->gunakan_foto_selfie ? 'true' : 'false' }}, {{ ($bolehGaleri ?? false) ? 'true' : 'false' }}, @json(['lat' => $pengaturan->latitude, 'lon' => $pengaturan->longitude, 'radius' => $pengaturan->radiusMeter()]), @json($liveness ?? null), @json($verifikasi ?? null))'
     @submit.prevent="kirim()">
     @csrf
     {{-- Menyediakan hidden input untuk mengirim koordinat GPS (latitude, longitude, accuracy) bersama form. --}}
@@ -72,6 +72,19 @@
             </div>
             {{-- Menampilkan hasil pemeriksaan wajah di perangkat (Face Recognition) untuk foto yang baru diambil. --}}
             <p x-show="faceInfo" x-cloak x-text="faceInfo" class="text-caption text-on-surface-variant mt-2 flex items-center gap-1.5"></p>
+            {{-- Menampilkan hasil pemeriksaan Face Recognition dan Liveness Detection: sedang diperiksa, Terverifikasi, atau belum Terverifikasi beserta pesan dan langkah mengulang foto; tombol presensi baru aktif setelah keduanya Terverifikasi. --}}
+            <div x-show="verifikasiCfg && verifikasiCfg.wajib && verifikasi.status" x-cloak role="status" aria-live="polite"
+                class="mt-3 flex items-start gap-2 p-3 rounded-lg border text-caption"
+                :class="verifikasi.status === 'ok' ? 'border-success/40 bg-success/5 text-success' : (verifikasi.status === 'gagal' ? 'border-error/40 bg-error/5 text-error' : 'border-outline-variant bg-surface-container-low text-on-surface-variant')">
+                <span class="material-symbols-outlined text-[18px] shrink-0" x-text="verifikasi.status === 'ok' ? 'verified_user' : (verifikasi.status === 'gagal' ? 'gpp_bad' : 'hourglass_top')"></span>
+                <p x-text="verifikasi.pesan"></p>
+            </div>
+            {{-- Menampilkan peringatan awal bila karyawan belum memiliki foto referensi wajah sehingga presensi dengan verifikasi wajib tidak dapat dilakukan. --}}
+            <div x-show="verifikasiCfg && verifikasiCfg.wajib && !verifikasiCfg.adaReferensi" x-cloak role="alert"
+                class="mt-3 flex items-start gap-2 p-3 rounded-lg border border-error/40 bg-error/5 text-error text-caption">
+                <span class="material-symbols-outlined text-[18px] shrink-0">gpp_bad</span>
+                <p>Foto referensi wajah Anda belum tersedia sehingga presensi tidak dapat dilakukan. Hubungi admin untuk mengunggah foto referensi Anda.</p>
+            </div>
         </div>
     @endif
 

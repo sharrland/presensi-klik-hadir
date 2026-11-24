@@ -4,8 +4,12 @@
 // Seluruh nilai awal di bawah adalah titik mulai pengujian di perangkat karyawan yang sebenarnya, bukan nilai final; ubah melalui berkas .env tanpa mengubah kode.
 return [
     // Menentukan apakah Liveness Detection dijalankan; isi false untuk mematikannya sepenuhnya (presensi kembali seperti semula). Fitur hanya berlaku bila foto selfie pada Pengaturan Presensi aktif.
-    // Hasilnya bersifat informasi untuk ditinjau admin dan tidak memblokir presensi, sama seperti Face Recognition.
+    // Hasilnya digabung dengan Face Recognition: presensi dengan foto selfie hanya diterima bila keduanya Terverifikasi (lihat VERIFIKASI_WAJIB di bawah).
     'aktif' => (bool) env('LIVENESS_AKTIF', true),
+
+    // Menentukan apakah presensi hanya dapat dilakukan bila Face Recognition dan Liveness Detection sama-sama berstatus Terverifikasi (Lolos); isi false untuk kembali ke mode informasi saja (hasil dicatat tanpa memblokir presensi).
+    // Syarat ini hanya berlaku untuk presensi yang memakai foto selfie; liveness yang dimatikan melalui LIVENESS_AKTIF=false tidak disyaratkan.
+    'wajib' => (bool) env('VERIFIKASI_WAJIB', true),
 
     // Menentukan masa berlaku tantangan (menit) sejak halaman Presensi dibuka; tantangan yang lewat masa berlaku dicatat Tidak Dapat Diverifikasi dan karyawan cukup memuat ulang halaman.
     'umur_tantangan_menit' => (int) env('LIVENESS_UMUR_MENIT', 30),
@@ -25,7 +29,8 @@ return [
     'ambang_cocok' => (float) env('LIVENESS_AMBANG_COCOK', 0.60),
 
     // Menentukan jumlah minimal frame kamera yang berisi wajah selama tantangan, serta rentang durasi tantangan (milidetik) yang dianggap wajar oleh server.
-    'min_frame' => (int) env('LIVENESS_MIN_FRAME', 8),
-    'durasi_min_ms' => (int) env('LIVENESS_DURASI_MIN_MS', 1000),
+    // Nilai awal diturunkan dari 8 frame dan 1000 ms menjadi 3 frame dan 500 ms karena pemeriksaan di browser kini lebih cepat dan perangkat lambat tetap menghasilkan beberapa frame saja, sehingga karyawan yang langsung mengikuti arahan tidak salah ditolak.
+    'min_frame' => (int) env('LIVENESS_MIN_FRAME', 3),
+    'durasi_min_ms' => (int) env('LIVENESS_DURASI_MIN_MS', 500),
     'durasi_maks_ms' => (int) env('LIVENESS_DURASI_MAKS_MS', 300000),
 ];

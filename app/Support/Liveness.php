@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Log;
 // Digunakan untuk menentukan status Liveness Detection foto presensi, yaitu memastikan foto berasal dari wajah yang sedang berada di depan kamera dan bukan foto cetak atau gambar dari layar.
 // Cara kerjanya: server menerbitkan satu tantangan acak sekali pakai (kedip 1 kali, kedip 2 kali, atau menoleh) saat halaman Presensi dibuka; browser (public/assets/js/liveness-verifier.js) mendeteksi gerakan itu pada video kamera memakai face-api yang sudah dipakai Face Recognition
 // lalu mengirim angka hasil pengukuran, dan server menilai sendiri angka tersebut dengan ambang pada config/liveness.php serta mencocokkan wajah saat tantangan dengan wajah pada foto presensi.
-// Hasilnya bersifat informasi untuk ditinjau admin dan tidak memblokir presensi; seluruh proses berjalan di PHP dan JavaScript biasa sehingga cocok untuk hosting cPanel.
+// Hasilnya digabung dengan Face Recognition oleh VerifikasiPresensi: presensi dengan foto selfie hanya diterima bila keduanya Terverifikasi (kecuali VERIFIKASI_WAJIB dimatikan); seluruh proses berjalan di PHP dan JavaScript biasa sehingga cocok untuk hosting cPanel.
 class Liveness
 {
     // Menentukan kode status liveness: lolos, tidak lolos, dan tidak dapat diverifikasi.
@@ -95,15 +95,15 @@ class Liveness
     // - foto dari galeri, browser tidak dapat menjalankan pemeriksaan, data tidak lengkap, atau tantangan tidak berlaku (halaman kedaluwarsa/dibuka di tab lain): [Tidak Dapat Diverifikasi, ...].
     // - gerakan tidak memenuhi ambang, durasi atau jumlah frame tidak wajar, atau wajah saat tantangan berbeda dengan wajah pada foto: [Tidak Lolos, tantangan].
     // - gerakan sesuai tantangan dan wajah cocok dengan foto: [Lolos, tantangan].
-    // Tantangan di sesi selalu dihapus saat diperiksa sehingga hasil yang sama tidak dapat dipakai pada presensi lain.
-    public static function tentukan(mixed $payload, mixed $descriptorFoto, bool $adaFoto, ?string $sumberFoto): array
+    // Tantangan di sesi dihapus saat diperiksa sehingga hasil yang sama tidak dapat dipakai pada presensi lain; pemeriksaan awal sebelum foto dikirim (parameter konsumsi bernilai false) membiarkan tantangan tetap ada agar pengiriman presensi dapat diperiksa ulang oleh server.
+    public static function tentukan(mixed $payload, mixed $descriptorFoto, bool $adaFoto, ?string $sumberFoto, bool $konsumsi = true): array
     {
         if (! self::aktif() || ! $adaFoto) {
             return [null, null];
         }
 
-        // Mengambil sekaligus menghapus tantangan yang berlaku dari sesi.
-        $sesi = session()->pull(self::KUNCI_SESI);
+        // Mengambil tantangan yang berlaku dari sesi dan menghapusnya, kecuali pada pemeriksaan awal yang tidak mengonsumsi tantangan.
+        $sesi = $konsumsi ? session()->pull(self::KUNCI_SESI) : session()->get(self::KUNCI_SESI);
 
         // Foto dari galeri tidak mungkin diperiksa karena tidak berasal dari video kamera langsung; asal foto sudah tercatat tersendiri untuk ditinjau admin.
         if ($sumberFoto === 'galeri') {

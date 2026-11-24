@@ -13,6 +13,7 @@ use App\Support\ArsipFoto;
 use App\Support\FaceRecognition;
 use App\Support\KompresiGambar;
 use App\Support\Liveness;
+use App\Support\VerifikasiPresensi;
 use App\Support\ImageHash;
 use App\Support\LiburMendadak;
 use App\Support\Toast;
@@ -59,6 +60,13 @@ class PresensiController extends Controller
             'pengaturan' => Pengaturan::aktif(),
             // Menerbitkan tantangan Liveness Detection acak sekali pakai untuk halaman ini; hanya bila foto selfie diaktifkan karena liveness memeriksa video kamera yang dipakai mengambil foto.
             'liveness' => Pengaturan::aktif()->gunakan_foto_selfie ? Liveness::terbitkan() : null,
+            // Menyertakan pengaturan verifikasi wajib untuk form presensi: apakah syaratnya berlaku, apakah karyawan sudah memiliki foto referensi wajah, dan alamat pemeriksaan awal.
+            'verifikasi' => [
+                'wajib' => Pengaturan::aktif()->gunakan_foto_selfie && VerifikasiPresensi::wajib(),
+                'adaReferensi' => FaceRecognition::uraiDescriptor($karyawan->face_descriptor) !== null,
+                'bolehGaleri' => $karyawan->bolehGaleri(),
+                'url' => route('presensi.verifikasi'),
+            ],
             'bolehGaleri' => $karyawan->bolehGaleri(),
             'statusTampilan' => $presensi
                 ? $this->presensiService->statusTampilan($presensi)['status']
@@ -67,6 +75,36 @@ class PresensiController extends Controller
                 $karyawan,
                 $presensi?->tanggal ?? $this->presensiService->tanggalAcuan($karyawan->shift, Carbon::now())
             ),
+        ]);
+    }
+
+    // Memeriksa Face Recognition dan Liveness Detection foto yang baru diambil sebelum presensi dikirim, agar tombol presensi hanya aktif ketika keduanya Terverifikasi.
+    // Pemeriksaan ini tidak mengonsumsi tantangan liveness sehingga pengiriman presensi tetap dinilai ulang oleh server; bila belum lolos, tantangan baru diterbitkan untuk pengambilan foto berikutnya.
+    public function verifikasi(Request $request): JsonResponse
+    {
+        $request->validate([
+            'face_descriptor' => ['nullable', 'string', 'max:20000'],
+            'liveness' => ['nullable', 'string', 'max:20000'],
+            'sumber_foto' => ['nullable', 'in:kamera,galeri'],
+        ]);
+
+        $karyawan = $this->currentKaryawan();
+        $hasil = VerifikasiPresensi::periksa(
+            $karyawan->face_descriptor,
+            $request->input('face_descriptor'),
+            $request->input('liveness'),
+            true,
+            $request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri',
+            false,
+            $karyawan->bolehGaleri()
+        );
+
+        return response()->json([
+            'lolos' => $hasil['lolos'] || ! $hasil['wajib'],
+            'pesan' => $hasil['pesan'],
+            'detail' => $hasil['detail'],
+            // Menerbitkan tantangan liveness baru hanya untuk foto kamera yang belum lolos karena foto galeri tidak memakai liveness.
+            'tantangan_baru' => ($hasil['lolos'] || $request->input('sumber_foto') !== 'kamera') ? null : Liveness::terbitkan(),
         ]);
     }
 
@@ -105,6 +143,14 @@ class PresensiController extends Controller
             return $this->balas($request, false, $error, $kodeError);
         }
 
+        // Menilai Face Recognition dan Liveness Detection sebelum foto disimpan; presensi ditolak bila salah satunya belum Terverifikasi (kecuali VERIFIKASI_WAJIB dimatikan), dan tantangan baru dikirim agar karyawan dapat mengulangi pengambilan foto.
+        // Foto galeri (khusus karyawan dengan izin galeri yang masih berlaku) hanya dinilai Face Recognition-nya, sedangkan liveness tidak dipakai dan tidak diberi status.
+        $sumberAwal = $this->tentukanSumberFoto($request);
+        $verifikasi = VerifikasiPresensi::periksa($karyawan->face_descriptor, $request->input('face_descriptor'), $request->input('liveness'), $request->hasFile('foto'), $sumberAwal, true, $karyawan->bolehGaleri());
+        if ($verifikasi['ditolak']) {
+            return $this->balas($request, false, $verifikasi['pesan'], 'verifikasi', ['verifikasi' => $verifikasi['detail'], 'tantangan_baru' => $sumberAwal === 'galeri' ? null : Liveness::terbitkan()]);
+        }
+
         // Menyimpan foto presensi masuk ke storage privat apabila foto dikirim.
         $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/masuk', 'presensi_private') : null;
         // Mengecilkan dan mengompres foto yang baru disimpan (sisi terpanjang dan kualitas dari config/foto.php) agar penyimpanan hemat; bila kompresi gagal, foto asli tetap dipakai.
@@ -122,9 +168,9 @@ class PresensiController extends Controller
 
         // Menentukan status pengenalan wajah lalu menyimpan presensi masuk ke dalam tabel presensi.
         try {
-            [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), $fotoPath !== null);
-            // Menentukan status Liveness Detection dari hasil tantangan di kamera, dicocokkan dengan sidik wajah foto; bersifat informasi dan tidak memblokir presensi.
-            [$statusLiveness, $tantanganLiveness] = Liveness::tentukan($request->input('liveness'), $request->input('face_descriptor'), $fotoPath !== null, $sumberFoto);
+            // Memakai hasil Face Recognition dan Liveness Detection yang sudah dinilai sebelum foto disimpan.
+            [$statusWajah, $jarakWajah] = $verifikasi['wajah'];
+            [$statusLiveness, $tantanganLiveness] = $verifikasi['liveness'];
             $presensi = $this->presensiService->presensiMasuk($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah, $statusLiveness, $tantanganLiveness);
         } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
             // Menangani kondisi ketika presensi tersimpan ganda akibat permintaan bersamaan, dengan menghapus foto yang baru diunggah.
@@ -185,6 +231,14 @@ class PresensiController extends Controller
             return $this->balas($request, false, $error, $kodeError);
         }
 
+        // Menilai Face Recognition dan Liveness Detection sebelum foto disimpan; presensi ditolak bila salah satunya belum Terverifikasi (kecuali VERIFIKASI_WAJIB dimatikan), dan tantangan baru dikirim agar karyawan dapat mengulangi pengambilan foto.
+        // Foto galeri (khusus karyawan dengan izin galeri yang masih berlaku) hanya dinilai Face Recognition-nya, sedangkan liveness tidak dipakai dan tidak diberi status.
+        $sumberAwal = $this->tentukanSumberFoto($request);
+        $verifikasi = VerifikasiPresensi::periksa($karyawan->face_descriptor, $request->input('face_descriptor'), $request->input('liveness'), $request->hasFile('foto'), $sumberAwal, true, $karyawan->bolehGaleri());
+        if ($verifikasi['ditolak']) {
+            return $this->balas($request, false, $verifikasi['pesan'], 'verifikasi', ['verifikasi' => $verifikasi['detail'], 'tantangan_baru' => $sumberAwal === 'galeri' ? null : Liveness::terbitkan()]);
+        }
+
         // Menyimpan foto presensi pulang ke storage privat apabila foto dikirim.
         $fotoPath = $request->hasFile('foto') ? $request->file('foto')->store('presensi/pulang', 'presensi_private') : null;
         // Mengecilkan dan mengompres foto yang baru disimpan (sisi terpanjang dan kualitas dari config/foto.php) agar penyimpanan hemat; bila kompresi gagal, foto asli tetap dipakai.
@@ -202,9 +256,9 @@ class PresensiController extends Controller
 
         // Menentukan status pengenalan wajah lalu menyimpan presensi pulang ke dalam tabel presensi.
         try {
-            [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), $fotoPath !== null);
-            // Menentukan status Liveness Detection dari hasil tantangan di kamera, dicocokkan dengan sidik wajah foto; bersifat informasi dan tidak memblokir presensi.
-            [$statusLiveness, $tantanganLiveness] = Liveness::tentukan($request->input('liveness'), $request->input('face_descriptor'), $fotoPath !== null, $sumberFoto);
+            // Memakai hasil Face Recognition dan Liveness Detection yang sudah dinilai sebelum foto disimpan.
+            [$statusWajah, $jarakWajah] = $verifikasi['wajah'];
+            [$statusLiveness, $tantanganLiveness] = $verifikasi['liveness'];
             $presensiTerbaru = $this->presensiService->presensiPulang($karyawan, $fotoPath, $lat, $lon, $sumberFoto, $hashFoto, $fotoMirip, $statusWajah, $jarakWajah, $statusLiveness, $tantanganLiveness);
         } catch (\Illuminate\Database\UniqueConstraintViolationException $e) {
             // Menangani kondisi ketika presensi tersimpan ganda akibat permintaan bersamaan, dengan menghapus foto yang baru diunggah.
@@ -419,7 +473,7 @@ class PresensiController extends Controller
     }
 
     // Mengembalikan hasil proses presensi dalam bentuk JSON untuk permintaan AJAX atau berupa redirect dengan pesan toast.
-    private function balas(Request $request, bool $berhasil, string $pesan, ?string $kode = null): JsonResponse|RedirectResponse
+    private function balas(Request $request, bool $berhasil, string $pesan, ?string $kode = null, array $tambahan = []): JsonResponse|RedirectResponse
     {
         // Menangani permintaan AJAX dengan respons JSON; pesan sukses ditampilkan melalui toast sedangkan kegagalan dikembalikan dengan status 422.
         if ($request->expectsJson()) {
@@ -429,7 +483,7 @@ class PresensiController extends Controller
                 return response()->json(['ok' => true, 'message' => $pesan]);
             }
 
-            return response()->json(['ok' => false, 'message' => $pesan, 'kode' => $kode], 422);
+            return response()->json(['ok' => false, 'message' => $pesan, 'kode' => $kode] + $tambahan, 422);
         }
 
         // Menampilkan pesan sukses atau error melalui toast lalu mengarahkan pengguna kembali ke halaman sebelumnya.
