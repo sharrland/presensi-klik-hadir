@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Log;
 // Digunakan untuk menentukan status Liveness Detection foto presensi, yaitu memastikan foto berasal dari wajah yang sedang berada di depan kamera dan bukan foto cetak atau gambar dari layar.
 // Cara kerjanya: server menerbitkan satu tantangan acak sekali pakai (kedip 1 kali, kedip 2 kali, atau menoleh) saat halaman Presensi dibuka; browser (public/assets/js/liveness-verifier.js) mendeteksi gerakan itu pada video kamera memakai face-api yang sudah dipakai Face Recognition
 // lalu mengirim angka hasil pengukuran, dan server menilai sendiri angka tersebut dengan ambang pada config/liveness.php serta mencocokkan wajah saat tantangan dengan wajah pada foto presensi.
-// Hasilnya digabung dengan Face Recognition oleh VerifikasiPresensi: presensi dengan foto selfie hanya diterima bila keduanya Terverifikasi (kecuali VERIFIKASI_WAJIB dimatikan); seluruh proses berjalan di PHP dan JavaScript biasa sehingga cocok untuk hosting cPanel.
+// Hasilnya digabung dengan Face Recognition oleh VerifikasiPresensi: presensi dengan foto selfie diterima selama hasil keduanya dapat diverifikasi dan ditolak bila Tidak Dapat Diverifikasi (kecuali VERIFIKASI_WAJIB dimatikan); seluruh proses berjalan di PHP dan JavaScript biasa sehingga cocok untuk hosting cPanel.
 class Liveness
 {
     // Menentukan kode status liveness: lolos, tidak lolos, dan tidak dapat diverifikasi.

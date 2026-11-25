@@ -4,10 +4,10 @@
 // Seluruh nilai awal di bawah adalah titik mulai pengujian di perangkat karyawan yang sebenarnya, bukan nilai final; ubah melalui berkas .env tanpa mengubah kode.
 return [
     // Menentukan apakah Liveness Detection dijalankan; isi false untuk mematikannya sepenuhnya (presensi kembali seperti semula). Fitur hanya berlaku bila foto selfie pada Pengaturan Presensi aktif.
-    // Hasilnya digabung dengan Face Recognition: presensi dengan foto selfie hanya diterima bila keduanya Terverifikasi (lihat VERIFIKASI_WAJIB di bawah).
+    // Hasilnya digabung dengan Face Recognition: presensi dengan foto selfie diterima selama keduanya dapat diverifikasi, yaitu Terverifikasi atau Tidak Terverifikasi dan Lolos atau Tidak Lolos, sedangkan Tidak Dapat Diverifikasi ditolak (lihat VERIFIKASI_WAJIB di bawah).
     'aktif' => (bool) env('LIVENESS_AKTIF', true),
 
-    // Menentukan apakah presensi hanya dapat dilakukan bila Face Recognition dan Liveness Detection sama-sama berstatus Terverifikasi (Lolos); isi false untuk kembali ke mode informasi saja (hasil dicatat tanpa memblokir presensi).
+    // Menentukan apakah presensi ditolak bila hasil Face Recognition atau Liveness Detection berstatus Tidak Dapat Diverifikasi, atau foto galeri sudah pernah digunakan; isi false untuk kembali ke mode informasi saja (hasil dicatat tanpa memblokir presensi).
     // Syarat ini hanya berlaku untuk presensi yang memakai foto selfie; liveness yang dimatikan melalui LIVENESS_AKTIF=false tidak disyaratkan.
     'wajib' => (bool) env('VERIFIKASI_WAJIB', true),
 

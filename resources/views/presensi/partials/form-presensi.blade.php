@@ -43,7 +43,7 @@
             <div x-show="kameraAktif" x-cloak>
                 <div class="relative rounded-xl overflow-hidden bg-black aspect-[3/4] sm:aspect-video">
                     <video x-ref="video" autoplay playsinline muted class="w-full h-full object-cover [transform:scaleX(-1)]"></video>
-                    {{-- Menampilkan arahan Liveness Detection (misalnya "Kedipkan mata 2 kali") di atas kamera beserta hasilnya; hasil hanya informasi untuk admin sehingga tombol Ambil Foto tetap dapat dipakai kapan saja. --}}
+                    {{-- Menampilkan arahan Liveness Detection (misalnya "Kedipkan mata 2 kali") di atas kamera; status Lolos atau Tidak Lolos tidak diberitahukan kepada karyawan sehingga tombol Ambil Foto tetap dapat dipakai kapan saja. --}}
                     <div x-show="livenessTantangan && livenessUI.pesan" x-cloak role="status" aria-live="polite" class="absolute inset-x-0 top-0 p-3 flex justify-center pointer-events-none">
                         <span class="text-caption font-semibold text-white px-3 py-2 rounded-full text-center"
                             :class="livenessUI.tahap === 'lolos' ? 'bg-success/90' : (livenessUI.tahap === 'tidak_didukung' ? 'bg-black/60' : 'bg-primary/90')"
@@ -70,13 +70,13 @@
                     <span class="material-symbols-outlined text-[16px]">refresh</span> Ambil Ulang
                 </button>
             </div>
-            {{-- Menampilkan hasil pemeriksaan wajah di perangkat (Face Recognition) untuk foto yang baru diambil. --}}
+            {{-- Menampilkan keterangan pemeriksaan wajah di perangkat untuk foto yang baru diambil; teks hanya muncul saat sedang diperiksa atau saat wajah tidak terdeteksi. --}}
             <p x-show="faceInfo" x-cloak x-text="faceInfo" class="text-caption text-on-surface-variant mt-2 flex items-center gap-1.5"></p>
-            {{-- Menampilkan hasil pemeriksaan Face Recognition dan Liveness Detection: sedang diperiksa, Terverifikasi, atau belum Terverifikasi beserta pesan dan langkah mengulang foto; tombol presensi baru aktif setelah keduanya Terverifikasi. --}}
-            <div x-show="verifikasiCfg && verifikasiCfg.wajib && verifikasi.status" x-cloak role="status" aria-live="polite"
+            {{-- Menampilkan status pemeriksaan foto hanya saat sedang diperiksa atau saat hasilnya Tidak Dapat Diverifikasi (atau foto galeri sudah pernah digunakan) beserta pesan dan langkah mengulang foto; hasil Terverifikasi, Tidak Terverifikasi, Lolos, dan Tidak Lolos tidak diberitahukan kepada karyawan, dan tombol presensi aktif setelah hasilnya dapat diverifikasi. --}}
+            <div x-show="verifikasiCfg && verifikasiCfg.wajib && (verifikasi.status === 'memeriksa' || verifikasi.status === 'gagal')" x-cloak role="status" aria-live="polite"
                 class="mt-3 flex items-start gap-2 p-3 rounded-lg border text-caption"
-                :class="verifikasi.status === 'ok' ? 'border-success/40 bg-success/5 text-success' : (verifikasi.status === 'gagal' ? 'border-error/40 bg-error/5 text-error' : 'border-outline-variant bg-surface-container-low text-on-surface-variant')">
-                <span class="material-symbols-outlined text-[18px] shrink-0" x-text="verifikasi.status === 'ok' ? 'verified_user' : (verifikasi.status === 'gagal' ? 'gpp_bad' : 'hourglass_top')"></span>
+                :class="verifikasi.status === 'gagal' ? 'border-error/40 bg-error/5 text-error' : 'border-outline-variant bg-surface-container-low text-on-surface-variant'">
+                <span class="material-symbols-outlined text-[18px] shrink-0" x-text="verifikasi.status === 'gagal' ? 'gpp_bad' : 'hourglass_top'"></span>
                 <p x-text="verifikasi.pesan"></p>
             </div>
             {{-- Menampilkan peringatan awal bila karyawan belum memiliki foto referensi wajah sehingga presensi dengan verifikasi wajib tidak dapat dilakukan. --}}

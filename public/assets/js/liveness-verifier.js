@@ -214,7 +214,8 @@
                     if (lolos) {
                         hasil.durasi = performance.now() - waktuMulai;
                         metrik.tantangan = hasil.durasi;
-                        lapor('lolos', 'Wajah terverifikasi hidup. Silakan ambil foto.');
+                        // Menampilkan pesan netral karena status Liveness Detection ditentukan server dan tidak diberitahukan kepada karyawan saat presensi.
+                        lapor('lolos', 'Pemeriksaan selesai. Silakan ambil foto.');
                     }
                 }
             } catch (e) {

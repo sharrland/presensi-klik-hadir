@@ -275,7 +275,7 @@ document.addEventListener('alpine:init', () => {
     // Digunakan untuk mengelola form Presensi Masuk/Pulang karyawan: mengambil koordinat GPS terbaik (bila radius lokasi aktif), mengambil foto selfie dari kamera langsung atau galeri (bila fitur foto selfie aktif), lalu mengirim presensi lewat fetch() tanpa memuat ulang halaman sehingga foto yang sudah diambil tidak hilang bila presensi ditolak.
     // Parameter titik berisi {lat, lon, radius (meter)} titik presensi dan hanya dipakai untuk menampilkan jarak ke karyawan.
     // Parameter liveness berisi tantangan Liveness Detection dari server (token, jenis tantangan, dan ambang) atau null bila fitur dimatikan; pemeriksaannya berjalan di liveness-verifier.js saat kamera aktif.
-    // Parameter verifikasiCfg berisi {wajib, adaReferensi, url}: bila wajib, tombol presensi hanya aktif setelah Face Recognition dan Liveness Detection sama-sama Terverifikasi menurut pemeriksaan awal ke server (url), dan server tetap menilai ulang saat presensi dikirim.
+    // Parameter verifikasiCfg berisi {wajib, adaReferensi, url}: bila wajib, tombol presensi hanya aktif setelah hasil Face Recognition dan Liveness Detection dapat diverifikasi (bukan Tidak Dapat Diverifikasi) dan foto galeri belum pernah digunakan menurut pemeriksaan awal ke server (url), dan server tetap menilai ulang saat presensi dikirim; hasil verifikasinya tidak ditampilkan kepada karyawan.
     Alpine.data('presensiForm', (radiusAktif = false, fotoAktif = false, galeriAktif = true, titik = {}, liveness = null, verifikasiCfg = null) => ({
         radiusAktif,
         fotoAktif,
@@ -287,7 +287,7 @@ document.addEventListener('alpine:init', () => {
         livenessUI: { tahap: '', pesan: '', lolos: false },
         _livenessSesi: null,
         livenessHasil: null,
-        // Menyimpan pengaturan verifikasi wajib dan status pemeriksaan foto saat ini: kosong, memeriksa, ok (Terverifikasi), atau gagal beserta pesannya.
+        // Menyimpan pengaturan verifikasi wajib dan status pemeriksaan foto saat ini: kosong, memeriksa, ok (dapat diverifikasi sehingga presensi boleh dikirim), atau gagal beserta pesan peringatannya.
         verifikasiCfg,
         verifikasi: { status: '', pesan: '' },
         latitude: '',
@@ -503,7 +503,7 @@ document.addEventListener('alpine:init', () => {
             const lokasiSiap = !this.radiusAktif || this.lokasiStatus === 'siap';
             const fotoSiap = !this.fotoAktif || (!!this.fotoPreview && !this.memprosesFoto);
 
-            // Menahan tombol presensi sampai foto Terverifikasi (Face Recognition dan Liveness Detection) bila verifikasi diwajibkan.
+            // Menahan tombol presensi sampai hasil verifikasi foto (Face Recognition dan Liveness Detection) dapat diverifikasi bila verifikasi diwajibkan.
             const verifikasiSiap = !this.fotoAktif || !this.verifikasiCfg || !this.verifikasiCfg.wajib || this.verifikasi.status === 'ok';
 
             return lokasiSiap && fotoSiap && verifikasiSiap;
@@ -515,9 +515,9 @@ document.addEventListener('alpine:init', () => {
         async kirim() {
             if (this.mengirim) return;
 
-            // Menolak pengiriman bila verifikasi diwajibkan tetapi foto belum Terverifikasi sebagai pengaman tambahan; server tetap menilai ulang setiap presensi yang dikirim.
+            // Menolak pengiriman bila verifikasi diwajibkan tetapi foto belum dapat diverifikasi sebagai pengaman tambahan; server tetap menilai ulang setiap presensi yang dikirim.
             if (this.fotoAktif && this.verifikasiCfg && this.verifikasiCfg.wajib && this.verifikasi.status !== 'ok') {
-                this.kesalahan = this.verifikasi.pesan || 'Foto belum terverifikasi. Ambil foto hingga Face Recognition dan Liveness Detection sama-sama Terverifikasi.';
+                this.kesalahan = this.verifikasi.pesan || 'Foto belum dapat diverifikasi. Silakan ambil foto ulang.';
                 return;
             }
 
@@ -553,9 +553,9 @@ document.addEventListener('alpine:init', () => {
                     data.set('accuracy', this.accuracy);
                 }
                 data.set('sumber_foto', this.sumberFoto);
-                // Menyertakan hasil pengukuran Liveness Detection (bila foto diambil dari kamera); server menilai ulang dan menolak presensi bila belum Terverifikasi, sedangkan foto dari galeri tidak memiliki hasil sehingga tidak dapat diverifikasi.
+                // Menyertakan hasil pengukuran Liveness Detection (bila foto diambil dari kamera); server menilai ulang dan menolak presensi bila hasilnya Tidak Dapat Diverifikasi, sedangkan foto dari galeri tidak memakai liveness sehingga tidak dinilai.
                 data.set('liveness', this.livenessHasil && this.sumberFoto === 'kamera' ? JSON.stringify(this.livenessHasil) : '');
-                // Menyertakan sidik wajah foto presensi (bila berhasil dihitung); bila wajah tidak terdeteksi, field dikirim kosong dan server menolak presensi karena wajah tidak dapat diverifikasi.
+                // Menyertakan sidik wajah foto presensi (bila berhasil dihitung); bila wajah tidak terdeteksi, field dikirim kosong dan server menolak presensi karena wajah Tidak Dapat Diverifikasi.
                 if (this.fotoAktif && this.faceJanji) {
                     this.tahap = 'Memeriksa wajah pada foto...';
                     const wajah = await Promise.race([this.faceJanji, new Promise((r) => setTimeout(() => r({ status: 'gagal' }), 45000))]);
@@ -628,7 +628,7 @@ document.addEventListener('alpine:init', () => {
                 return true;
             }
 
-            // Menangani penolakan verifikasi dari server: foto dikosongkan agar karyawan mengulang pengambilan foto dengan tantangan liveness yang baru, dan tombol presensi tetap nonaktif sampai Terverifikasi.
+            // Menangani penolakan verifikasi dari server: foto dikosongkan agar karyawan mengulang pengambilan foto dengan tantangan liveness yang baru, dan tombol presensi tetap nonaktif sampai hasilnya dapat diverifikasi.
             if (kode === 'verifikasi') {
                 this.ulangiFoto();
                 this.verifikasi = { status: 'gagal', pesan };
@@ -775,7 +775,7 @@ document.addEventListener('alpine:init', () => {
             try {
                 this.setFoto(await this.kecilkanFoto(file));
                 this.sumberFoto = 'galeri';
-                // Memeriksa foto galeri (khusus karyawan dengan izin galeri berlaku): hanya Face Recognition yang dinilai, sedangkan liveness tidak dipakai dan tidak diberi status.
+                // Memeriksa foto galeri (khusus karyawan dengan izin galeri berlaku): hanya Face Recognition dan pemakaian ulang foto yang dinilai, sedangkan liveness tidak dipakai dan tidak diberi status.
                 this.periksaVerifikasi();
             } catch (e) {
                 // Menangani kondisi ketika foto tidak dapat diproses dengan mengosongkan pilihan dan menampilkan pesan kesalahan.
@@ -802,8 +802,9 @@ document.addEventListener('alpine:init', () => {
             this.faceInfo = 'Memeriksa wajah...';
             this.faceJanji = window.FaceVerifier
                 ? window.FaceVerifier.hitungDescriptor(file).then((h) => {
+                    // Mengosongkan teks bila wajah terdeteksi karena hasil verifikasi tidak diberitahukan kepada karyawan; teks hanya tampil bila wajah tidak terdeteksi.
                     this.faceInfo = h.status === 'ok'
-                        ? 'Wajah terdeteksi.'
+                        ? ''
                         : (this.verifikasiCfg && this.verifikasiCfg.wajib
                             ? 'Wajah tidak terdeteksi pada foto ini. Ambil ulang foto dengan wajah menghadap kamera dan cahaya cukup.'
                             : 'Wajah tidak terdeteksi pada foto ini. Presensi tetap dapat dikirim, tetapi status verifikasi wajah: Tidak Dapat Diverifikasi.');
@@ -829,7 +830,7 @@ document.addEventListener('alpine:init', () => {
             return input ? input.value : '';
         },
 
-        // Memeriksa Face Recognition dan Liveness Detection foto yang baru diambil ke server sebelum presensi dikirim: status ok hanya bila keduanya Terverifikasi, sedangkan hasil lain menampilkan pesan dan meminta karyawan mengambil foto ulang dengan tantangan liveness baru dari server.
+        // Memeriksa Face Recognition dan Liveness Detection foto yang baru diambil ke server sebelum presensi dikirim: status ok bila hasilnya dapat diverifikasi (Terverifikasi atau Tidak Terverifikasi, Lolos atau Tidak Lolos) tanpa menampilkan hasilnya, sedangkan hasil Tidak Dapat Diverifikasi atau foto galeri yang sudah pernah digunakan menampilkan peringatan dan meminta karyawan mengulang dengan tantangan liveness baru dari server.
         async periksaVerifikasi() {
             // Melewati pemeriksaan bila verifikasi tidak diwajibkan; presensi mengikuti aturan lama (hasil hanya dicatat).
             if (!this.verifikasiCfg || !this.verifikasiCfg.wajib) {
@@ -850,7 +851,7 @@ document.addEventListener('alpine:init', () => {
             const galeri = this.sumberFoto === 'galeri';
             const janji = this.faceJanji;
             const hasilLiveness = this.livenessHasil;
-            this.verifikasi = { status: 'memeriksa', pesan: galeri ? 'Memeriksa kecocokan wajah...' : 'Memeriksa wajah dan wajah hidup...' };
+            this.verifikasi = { status: 'memeriksa', pesan: 'Memeriksa foto...' };
 
             try {
                 // Menunggu sidik wajah foto selesai dihitung (dengan batas waktu), lalu mengirimnya bersama hasil liveness ke server.
@@ -864,6 +865,9 @@ document.addEventListener('alpine:init', () => {
                 // Foto galeri hanya dinilai Face Recognition-nya sehingga hasil liveness tidak dikirim.
                 data.set('liveness', !galeri && hasilLiveness ? JSON.stringify(hasilLiveness) : '');
                 data.set('sumber_foto', galeri ? 'galeri' : 'kamera');
+                // Menyertakan foto galeri agar server dapat memeriksa apakah foto sudah pernah digunakan pada presensi sebelumnya (foto lama).
+                const berkasFoto = this.$refs.inputFoto && this.$refs.inputFoto.files ? this.$refs.inputFoto.files[0] : null;
+                if (galeri && berkasFoto) data.set('foto', berkasFoto);
                 const res = await fetch(this.verifikasiCfg.url, {
                     method: 'POST',
                     body: data,
@@ -874,8 +878,9 @@ document.addEventListener('alpine:init', () => {
                 // Mengabaikan hasil bila karyawan sudah mengambil ulang foto selama pemeriksaan berjalan.
                 if (janji !== this.faceJanji) return;
 
+                // Menandai foto dapat dikirim tanpa pesan karena hasil verifikasi tidak diberitahukan kepada karyawan saat presensi.
                 if (res.ok && hasil && hasil.lolos) {
-                    this.verifikasi = { status: 'ok', pesan: hasil.pesan || (galeri ? 'Terverifikasi: wajah pada foto cocok dengan foto referensi Anda.' : 'Wajah terverifikasi dan terdeteksi hidup.') };
+                    this.verifikasi = { status: 'ok', pesan: '' };
                     return;
                 }
 

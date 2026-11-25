@@ -2,21 +2,23 @@
 
 namespace App\Support;
 
-// Digunakan untuk menggabungkan hasil Face Recognition dan Liveness Detection menjadi satu keputusan: presensi dengan foto selfie hanya boleh dilakukan bila keduanya berstatus Terverifikasi (wajah cocok dengan foto referensi dan Liveness Lolos).
-// Kelas ini dipakai oleh endpoint pemeriksaan awal (agar tombol presensi tetap nonaktif sebelum terverifikasi) dan oleh proses presensi masuk dan pulang (agar server menolak sendiri permintaan yang tidak terverifikasi, walaupun browser dimanipulasi).
+// Digunakan untuk menggabungkan hasil Face Recognition dan Liveness Detection menjadi satu keputusan: presensi dengan foto selfie diterima selama hasilnya dapat diverifikasi, dan ditolak bila hasilnya Tidak Dapat Diverifikasi.
+// Status Terverifikasi atau Tidak Terverifikasi (Face Recognition) serta Lolos atau Tidak Lolos (Liveness Detection) tetap dapat melakukan presensi dan hanya dicatat untuk ditinjau admin; hasilnya tidak diberitahukan kepada karyawan saat presensi.
+// Kelas ini dipakai oleh endpoint pemeriksaan awal (agar tombol presensi tetap nonaktif sebelum hasilnya dapat diverifikasi) dan oleh proses presensi masuk dan pulang (agar server menolak sendiri permintaan yang tidak dapat diverifikasi, walaupun browser dimanipulasi).
 class VerifikasiPresensi
 {
-    // Memeriksa apakah syarat verifikasi wajib diaktifkan pada config/liveness.php (VERIFIKASI_WAJIB).
+    // Memeriksa apakah syarat verifikasi diaktifkan pada config/liveness.php (VERIFIKASI_WAJIB).
     public static function wajib(): bool
     {
         return (bool) config('liveness.wajib', true);
     }
 
     // Menilai Face Recognition dan Liveness Detection sekaligus dan mengembalikan keputusannya.
-    // Hasilnya berisi: wajah dan liveness ([status, nilai pendukung]), lolos (syarat verifikasi terpenuhi), wajib (syarat berlaku untuk presensi ini), ditolak (wajib tetapi belum lolos), pesan untuk karyawan, dan detail untuk tampilan.
-    // Foto kamera harus lolos Face Recognition dan Liveness Detection. Foto galeri hanya dapat dipakai karyawan yang izin galerinya masih berlaku (parameter bolehGaleri) dan cukup lolos Face Recognition: liveness tidak dipakai sehingga tidak diberi status (null).
+    // Hasilnya berisi: wajah dan liveness ([status, nilai pendukung]), diterima (hasil dapat diverifikasi sehingga presensi boleh dilakukan), wajib (syarat berlaku untuk presensi ini), ditolak (wajib tetapi belum diterima), pesan untuk karyawan (kosong bila diterima), dan detail untuk tampilan.
+    // Foto kamera diterima bila Face Recognition dapat diverifikasi (Terverifikasi atau Tidak Terverifikasi) dan Liveness Detection dapat diverifikasi (Lolos atau Tidak Lolos); salah satunya Tidak Dapat Diverifikasi ditolak.
+    // Foto galeri hanya dapat dipakai karyawan yang izin galerinya masih berlaku (parameter bolehGaleri) dan diterima bila Face Recognition dapat diverifikasi serta foto belum pernah digunakan (parameter fotoLama bernilai false): liveness tidak dipakai sehingga tidak diberi status (null).
     // Parameter konsumsi bernilai false pada pemeriksaan awal sehingga tantangan liveness tetap berlaku untuk pengiriman presensi; liveness yang dimatikan (LIVENESS_AKTIF=false) tidak disyaratkan.
-    public static function periksa(?string $referensi, mixed $descriptor, mixed $liveness, bool $adaFoto, ?string $sumber, bool $konsumsi = true, bool $bolehGaleri = false): array
+    public static function periksa(?string $referensi, mixed $descriptor, mixed $liveness, bool $adaFoto, ?string $sumber, bool $konsumsi = true, bool $bolehGaleri = false, bool $fotoLama = false): array
     {
         [$statusWajah, $jarak] = FaceRecognition::tentukan($referensi, $descriptor, $adaFoto);
 
@@ -30,21 +32,24 @@ class VerifikasiPresensi
         }
 
         $adaReferensi = FaceRecognition::uraiDescriptor($referensi) !== null;
-        $wajahOk = $statusWajah === FaceRecognition::TERVERIFIKASI;
-        $livenessOk = $galeri || ! Liveness::aktif() || $statusLiveness === Liveness::LOLOS;
-        $galeriDitolak = $galeri && ! $bolehGaleri;
-        $lolos = $wajahOk && $livenessOk && ! $galeriDitolak;
+
+        // Menentukan apakah hasil dapat diverifikasi: wajah harus Terverifikasi atau Tidak Terverifikasi, dan liveness (foto kamera) harus Lolos atau Tidak Lolos.
+        $wajahDapat = in_array($statusWajah, [FaceRecognition::TERVERIFIKASI, FaceRecognition::TIDAK_TERVERIFIKASI], true);
+        $livenessDapat = $galeri || ! Liveness::aktif() || in_array($statusLiveness, [Liveness::LOLOS, Liveness::TIDAK_LOLOS], true);
+
+        // Menolak foto galeri bila izin galeri tidak berlaku atau foto sudah pernah digunakan pada presensi sebelumnya.
+        $galeriDitolak = $galeri && (! $bolehGaleri || $fotoLama);
+        $diterima = $wajahDapat && $livenessDapat && ! $galeriDitolak;
         $wajib = $adaFoto && self::wajib();
+        $ditolak = $wajib && ! $diterima;
 
         return [
             'wajah' => [$statusWajah, $jarak],
             'liveness' => [$statusLiveness, $tantangan],
-            'lolos' => $lolos,
+            'diterima' => $diterima,
             'wajib' => $wajib,
-            'ditolak' => $wajib && ! $lolos,
-            'pesan' => $lolos
-                ? ($galeri ? 'Terverifikasi: wajah pada foto cocok dengan foto referensi Anda.' : 'Wajah terverifikasi dan terdeteksi hidup.')
-                : self::pesan($statusWajah, $statusLiveness, $adaReferensi, $galeri, $bolehGaleri),
+            'ditolak' => $ditolak,
+            'pesan' => $ditolak ? self::pesan($wajahDapat, $livenessDapat, $adaReferensi, $galeri, $bolehGaleri, $fotoLama) : '',
             'detail' => [
                 'wajah' => ['status' => $statusWajah, 'label' => FaceRecognition::label($statusWajah), 'jarak' => $jarak],
                 'liveness' => ['status' => $statusLiveness, 'label' => Liveness::label($statusLiveness), 'tantangan' => $tantangan, 'aktif' => ! $galeri && Liveness::aktif()],
@@ -52,9 +57,9 @@ class VerifikasiPresensi
         ];
     }
 
-    // Menyusun pesan untuk karyawan sesuai hasil pemeriksaan yang belum Terverifikasi: izin galeri tidak berlaku, foto referensi belum ada, wajah tidak cocok atau tidak terdeteksi (foto galeri), serta wajah dan liveness pada foto kamera.
-    // Setiap pesan meminta karyawan mencoba ulang sampai Terverifikasi, kecuali foto referensi belum ada atau izin galeri tidak berlaku karena mengulang foto tidak akan memperbaikinya.
-    private static function pesan(?string $statusWajah, ?string $statusLiveness, bool $adaReferensi, bool $galeri, bool $bolehGaleri): string
+    // Menyusun pesan peringatan untuk karyawan sesuai penyebab presensi ditolak: izin galeri tidak berlaku, foto referensi belum ada, foto galeri sudah pernah digunakan, wajah tidak dapat diverifikasi, serta liveness tidak dapat diverifikasi pada foto kamera.
+    // Setiap pesan meminta karyawan mengulang pengambilan foto, kecuali foto referensi belum ada atau izin galeri tidak berlaku karena mengulang foto tidak akan memperbaikinya.
+    private static function pesan(bool $wajahDapat, bool $livenessDapat, bool $adaReferensi, bool $galeri, bool $bolehGaleri, bool $fotoLama): string
     {
         if ($galeri && ! $bolehGaleri) {
             return 'Foto dari galeri tidak diizinkan untuk akun Anda. Gunakan kamera untuk mengambil foto atau hubungi admin.';
@@ -64,27 +69,31 @@ class VerifikasiPresensi
             return 'Foto referensi wajah Anda belum tersedia sehingga wajah tidak dapat diverifikasi. Hubungi admin untuk mengunggah foto referensi Anda.';
         }
 
-        // Menyusun pesan foto galeri yang hanya menilai Face Recognition: Tidak Terverifikasi (wajah tidak cocok) atau wajah tidak terdeteksi, keduanya meminta karyawan mencoba ulang.
+        // Menyusun pesan foto galeri yang hanya menilai Face Recognition dan pemakaian ulang foto: wajah tidak dapat diverifikasi atau foto sudah pernah digunakan, keduanya meminta karyawan mengulang.
         if ($galeri) {
-            return $statusWajah === FaceRecognition::TIDAK_TERVERIFIKASI
-                ? 'Tidak Terverifikasi: wajah pada foto tidak cocok dengan foto referensi Anda. Coba ulang dengan foto wajah yang jelas dan menghadap depan.'
-                : 'Tidak Terverifikasi: wajah tidak terdeteksi dengan jelas pada foto. Coba ulang dengan foto wajah yang jelas dan menghadap depan.';
+            $bagian = [];
+
+            if (! $wajahDapat) {
+                $bagian[] = 'Wajah tidak terdeteksi dengan jelas pada foto.';
+            }
+
+            if ($fotoLama) {
+                $bagian[] = 'Foto ini sudah pernah digunakan untuk presensi sebelumnya.';
+            }
+
+            return implode(' ', $bagian) . ' Silakan ulangi dengan foto baru yang jelas dan menghadap depan.';
         }
 
         $bagian = [];
 
-        if ($statusWajah === FaceRecognition::TIDAK_TERVERIFIKASI) {
-            $bagian[] = 'Wajah pada foto tidak cocok dengan foto referensi Anda.';
-        } elseif ($statusWajah !== FaceRecognition::TERVERIFIKASI) {
+        if (! $wajahDapat) {
             $bagian[] = 'Wajah tidak terdeteksi dengan jelas pada foto.';
         }
 
-        if (Liveness::aktif() && $statusLiveness === Liveness::TIDAK_LOLOS) {
-            $bagian[] = 'Pemeriksaan wajah hidup belum berhasil; ikuti arahan di layar (kedip atau menoleh) sebelum mengambil foto.';
-        } elseif (Liveness::aktif() && $statusLiveness !== Liveness::LOLOS) {
+        if (! $livenessDapat) {
             $bagian[] = 'Pemeriksaan wajah hidup tidak dapat diselesaikan; tunggu arahan muncul di layar lalu ikuti sebelum mengambil foto.';
         }
 
-        return implode(' ', $bagian) . ' Silakan ambil foto ulang sampai Face Recognition dan Liveness Detection sama-sama Terverifikasi.';
+        return implode(' ', $bagian) . ' Silakan ambil foto ulang sampai ' . (Liveness::aktif() ? 'Face Recognition dan Liveness Detection dapat diverifikasi.' : 'Face Recognition dapat diverifikasi.');
     }
 }

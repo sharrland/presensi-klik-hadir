@@ -78,33 +78,36 @@ class PresensiController extends Controller
         ]);
     }
 
-    // Memeriksa Face Recognition dan Liveness Detection foto yang baru diambil sebelum presensi dikirim, agar tombol presensi hanya aktif ketika keduanya Terverifikasi.
-    // Pemeriksaan ini tidak mengonsumsi tantangan liveness sehingga pengiriman presensi tetap dinilai ulang oleh server; bila belum lolos, tantangan baru diterbitkan untuk pengambilan foto berikutnya.
+    // Memeriksa Face Recognition dan Liveness Detection foto yang baru diambil sebelum presensi dikirim, agar tombol presensi hanya aktif ketika hasilnya dapat diverifikasi (bukan Tidak Dapat Diverifikasi) dan foto galeri belum pernah digunakan.
+    // Pemeriksaan ini tidak mengonsumsi tantangan liveness sehingga pengiriman presensi tetap dinilai ulang oleh server; bila ditolak, tantangan baru diterbitkan untuk pengambilan foto berikutnya.
+    // Hasil penilaian (status dan jarak wajah) tidak dikirim ke browser agar tidak diberitahukan kepada karyawan saat presensi; hanya pesan peringatan yang dikirim ketika presensi ditolak.
     public function verifikasi(Request $request): JsonResponse
     {
         $request->validate([
             'face_descriptor' => ['nullable', 'string', 'max:20000'],
             'liveness' => ['nullable', 'string', 'max:20000'],
             'sumber_foto' => ['nullable', 'in:kamera,galeri'],
-        ]);
+            'foto' => ['nullable', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ], $this->pesanValidasiFoto());
 
         $karyawan = $this->currentKaryawan();
+        $galeri = $request->input('sumber_foto') !== 'kamera';
         $hasil = VerifikasiPresensi::periksa(
             $karyawan->face_descriptor,
             $request->input('face_descriptor'),
             $request->input('liveness'),
             true,
-            $request->input('sumber_foto') === 'kamera' ? 'kamera' : 'galeri',
+            $galeri ? 'galeri' : 'kamera',
             false,
-            $karyawan->bolehGaleri()
+            $karyawan->bolehGaleri(),
+            $galeri && $this->fotoGaleriPernahDipakai($request, $karyawan)
         );
 
         return response()->json([
-            'lolos' => $hasil['lolos'] || ! $hasil['wajib'],
+            'lolos' => ! $hasil['ditolak'],
             'pesan' => $hasil['pesan'],
-            'detail' => $hasil['detail'],
-            // Menerbitkan tantangan liveness baru hanya untuk foto kamera yang belum lolos karena foto galeri tidak memakai liveness.
-            'tantangan_baru' => ($hasil['lolos'] || $request->input('sumber_foto') !== 'kamera') ? null : Liveness::terbitkan(),
+            // Menerbitkan tantangan liveness baru hanya untuk foto kamera yang ditolak karena foto galeri tidak memakai liveness.
+            'tantangan_baru' => (! $hasil['ditolak'] || $galeri) ? null : Liveness::terbitkan(),
         ]);
     }
 
@@ -143,12 +146,13 @@ class PresensiController extends Controller
             return $this->balas($request, false, $error, $kodeError);
         }
 
-        // Menilai Face Recognition dan Liveness Detection sebelum foto disimpan; presensi ditolak bila salah satunya belum Terverifikasi (kecuali VERIFIKASI_WAJIB dimatikan), dan tantangan baru dikirim agar karyawan dapat mengulangi pengambilan foto.
-        // Foto galeri (khusus karyawan dengan izin galeri yang masih berlaku) hanya dinilai Face Recognition-nya, sedangkan liveness tidak dipakai dan tidak diberi status.
+        // Menilai Face Recognition dan Liveness Detection sebelum foto disimpan; presensi tetap diterima untuk status Terverifikasi, Tidak Terverifikasi, Lolos, maupun Tidak Lolos (hasilnya hanya dicatat dan tidak diberitahukan kepada karyawan), sedangkan status Tidak Dapat Diverifikasi ditolak (kecuali VERIFIKASI_WAJIB dimatikan) dan tantangan baru dikirim agar karyawan dapat mengulangi pengambilan foto.
+        // Foto galeri (khusus karyawan dengan izin galeri yang masih berlaku) hanya dinilai Face Recognition-nya dan ditolak bila foto sudah pernah digunakan, sedangkan liveness tidak dipakai dan tidak diberi status.
         $sumberAwal = $this->tentukanSumberFoto($request);
-        $verifikasi = VerifikasiPresensi::periksa($karyawan->face_descriptor, $request->input('face_descriptor'), $request->input('liveness'), $request->hasFile('foto'), $sumberAwal, true, $karyawan->bolehGaleri());
+        $fotoLama = $sumberAwal === 'galeri' && $this->fotoGaleriPernahDipakai($request, $karyawan);
+        $verifikasi = VerifikasiPresensi::periksa($karyawan->face_descriptor, $request->input('face_descriptor'), $request->input('liveness'), $request->hasFile('foto'), $sumberAwal, true, $karyawan->bolehGaleri(), $fotoLama);
         if ($verifikasi['ditolak']) {
-            return $this->balas($request, false, $verifikasi['pesan'], 'verifikasi', ['verifikasi' => $verifikasi['detail'], 'tantangan_baru' => $sumberAwal === 'galeri' ? null : Liveness::terbitkan()]);
+            return $this->balas($request, false, $verifikasi['pesan'], 'verifikasi', ['tantangan_baru' => $sumberAwal === 'galeri' ? null : Liveness::terbitkan()]);
         }
 
         // Menyimpan foto presensi masuk ke storage privat apabila foto dikirim.
@@ -231,12 +235,13 @@ class PresensiController extends Controller
             return $this->balas($request, false, $error, $kodeError);
         }
 
-        // Menilai Face Recognition dan Liveness Detection sebelum foto disimpan; presensi ditolak bila salah satunya belum Terverifikasi (kecuali VERIFIKASI_WAJIB dimatikan), dan tantangan baru dikirim agar karyawan dapat mengulangi pengambilan foto.
-        // Foto galeri (khusus karyawan dengan izin galeri yang masih berlaku) hanya dinilai Face Recognition-nya, sedangkan liveness tidak dipakai dan tidak diberi status.
+        // Menilai Face Recognition dan Liveness Detection sebelum foto disimpan; presensi tetap diterima untuk status Terverifikasi, Tidak Terverifikasi, Lolos, maupun Tidak Lolos (hasilnya hanya dicatat dan tidak diberitahukan kepada karyawan), sedangkan status Tidak Dapat Diverifikasi ditolak (kecuali VERIFIKASI_WAJIB dimatikan) dan tantangan baru dikirim agar karyawan dapat mengulangi pengambilan foto.
+        // Foto galeri (khusus karyawan dengan izin galeri yang masih berlaku) hanya dinilai Face Recognition-nya dan ditolak bila foto sudah pernah digunakan, sedangkan liveness tidak dipakai dan tidak diberi status.
         $sumberAwal = $this->tentukanSumberFoto($request);
-        $verifikasi = VerifikasiPresensi::periksa($karyawan->face_descriptor, $request->input('face_descriptor'), $request->input('liveness'), $request->hasFile('foto'), $sumberAwal, true, $karyawan->bolehGaleri());
+        $fotoLama = $sumberAwal === 'galeri' && $this->fotoGaleriPernahDipakai($request, $karyawan);
+        $verifikasi = VerifikasiPresensi::periksa($karyawan->face_descriptor, $request->input('face_descriptor'), $request->input('liveness'), $request->hasFile('foto'), $sumberAwal, true, $karyawan->bolehGaleri(), $fotoLama);
         if ($verifikasi['ditolak']) {
-            return $this->balas($request, false, $verifikasi['pesan'], 'verifikasi', ['verifikasi' => $verifikasi['detail'], 'tantangan_baru' => $sumberAwal === 'galeri' ? null : Liveness::terbitkan()]);
+            return $this->balas($request, false, $verifikasi['pesan'], 'verifikasi', ['tantangan_baru' => $sumberAwal === 'galeri' ? null : Liveness::terbitkan()]);
         }
 
         // Menyimpan foto presensi pulang ke storage privat apabila foto dikirim.
@@ -495,7 +500,7 @@ class PresensiController extends Controller
     // Menghitung kode hash foto dan memeriksa kemiripannya dengan foto presensi karyawan sebelumnya untuk mendeteksi pemakaian foto yang sama.
     private function hitungKemiripanFoto(Karyawan $karyawan, string $fotoPath): array
     {
-        
+
         // Mengambil lokasi file foto pada storage privat dan menghitung kode hash visualnya.
         /** @var \Illuminate\Filesystem\FilesystemAdapter $diskPresensiPrivate */
         $diskPresensiPrivate = Storage::disk('presensi_private');
@@ -505,6 +510,29 @@ class PresensiController extends Controller
         // Menangani kondisi ketika hash foto tidak dapat dihitung dengan mengembalikan nilai kosong.
         if ($hash === null) {
             return ['hash' => null, 'mirip' => false];
+        }
+
+        // Menentukan apakah foto baru mirip dengan salah satu foto sebelumnya.
+        return ['hash' => $hash, 'mirip' => $this->hashPernahDipakai($karyawan, $hash)];
+    }
+
+    // Memeriksa apakah foto dari galeri yang baru dipilih sudah pernah digunakan pada presensi karyawan sebelumnya (foto lama); dihitung dari berkas unggahan sebelum foto disimpan, dan bernilai false bila hash foto tidak dapat dihitung.
+    private function fotoGaleriPernahDipakai(Request $request, Karyawan $karyawan): bool
+    {
+        // Memastikan foto dikirim sebelum hash dihitung.
+        if (! $request->hasFile('foto')) {
+            return false;
+        }
+
+        return $this->hashPernahDipakai($karyawan, ImageHash::hitung($request->file('foto')->getRealPath() ?: ''));
+    }
+
+    // Membandingkan hash foto dengan seluruh hash foto presensi masuk dan pulang milik karyawan sebelumnya; bernilai true bila ada yang mirip (jarak Hamming <= ImageHash::AMBANG_MIRIP).
+    private function hashPernahDipakai(Karyawan $karyawan, ?string $hash): bool
+    {
+        // Menangani kondisi ketika hash foto tidak dapat dihitung dengan menganggap foto belum pernah dipakai.
+        if ($hash === null) {
+            return false;
         }
 
         // Mengambil seluruh hash foto presensi masuk dan pulang milik karyawan sebelumnya sebagai pembanding.
@@ -517,10 +545,7 @@ class PresensiController extends Controller
             ->filter()
             ->values();
 
-        // Menentukan apakah foto baru mirip dengan salah satu foto sebelumnya.
-        $mirip = $riwayatHash->contains(fn ($hashLama) => ImageHash::mirip($hash, $hashLama));
-
-        return ['hash' => $hash, 'mirip' => $mirip];
+        return $riwayatHash->contains(fn ($hashLama) => ImageHash::mirip($hash, $hashLama));
     }
 
     // Menampilkan riwayat presensi dalam bentuk tabel dengan pencarian, filter status dan tanggal, pengurutan, serta navigasi halaman; karyawan hanya melihat data miliknya.

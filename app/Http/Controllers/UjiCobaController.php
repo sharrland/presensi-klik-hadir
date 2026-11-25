@@ -4,19 +4,27 @@ namespace App\Http\Controllers;
 
 use App\Models\Karyawan;
 use App\Models\Pengaturan;
+use App\Models\Presensi;
 use App\Support\ArsipFoto;
 use App\Support\FaceRecognition;
+use App\Support\ImageHash;
 use App\Support\KompresiGambar;
 use App\Support\Liveness;
+use App\Support\VerifikasiPresensi;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
 
-// Digunakan untuk menyediakan halaman Uji Coba Presensi (sementara) bagi admin: menguji verifikasi lokasi, verifikasi wajah dan liveness, serta optimasi foto dengan aturan yang sama seperti presensi sungguhan.
-// Controller ini tidak menyimpan presensi, foto, atau data apa pun ke database; berkas unggahan hanya diproses sementara lalu dihapus, dan tantangan liveness uji coba memakai kunci sesi tersendiri sehingga tidak mengganggu presensi yang sedang dibuka.
+// Digunakan untuk menyediakan halaman Uji Coba Presensi (sementara) bagi admin: menguji verifikasi lokasi, verifikasi foto kamera (Face Recognition dan liveness), verifikasi foto galeri (Face Recognition dan dHash), serta optimasi foto dengan aturan yang sama seperti presensi sungguhan.
+// Controller ini tidak menyimpan presensi, foto, atau data apa pun ke database; berkas unggahan hanya diproses sementara lalu dihapus, tantangan liveness uji coba memakai kunci sesi tersendiri sehingga tidak mengganggu presensi yang sedang dibuka, dan dHash foto galeri uji coba hanya disimpan di sesi admin agar deteksi foto lama dapat dicoba tanpa presensi sungguhan.
 class UjiCobaController extends Controller
 {
+    // Menentukan kunci sesi tempat dHash foto galeri uji coba disimpan per karyawan, dan jumlah maksimal dHash yang disimpan per karyawan.
+    private const KUNCI_SESI_HASH = 'uji_coba_hash_galeri';
+    private const MAKS_HASH_SESI = 20;
+
     // Memastikan halaman uji coba hanya dapat dibuka ketika UJI_COBA_AKTIF=true; selain itu halaman tampil sebagai tidak ditemukan.
     // Pemeriksaan dipanggil di awal setiap metode (bukan lewat middleware pada constructor) karena Controller dasar proyek ini tidak menyediakan metode middleware().
     private function pastikanAktif(): void
@@ -46,6 +54,8 @@ class UjiCobaController extends Controller
                 'lokasi' => route('uji-coba.lokasi'),
                 'wajah' => route('uji-coba.wajah'),
                 'wajah_gambar' => route('uji-coba.wajah-gambar'),
+                'galeri' => route('uji-coba.galeri'),
+                'galeri_reset' => route('uji-coba.galeri-reset'),
                 'kompres' => route('uji-coba.kompres'),
             ],
             'titik' => [
@@ -57,10 +67,12 @@ class UjiCobaController extends Controller
             ],
             'tantangan' => $this->terbitkanTantangan(),
             'ambang_wajah' => FaceRecognition::ambang(),
+            'ambang_mirip' => ImageHash::AMBANG_MIRIP,
             'retensi' => ArsipFoto::retensi(),
             'foto' => [
                 'sisi_presensi' => (int) config('foto.sisi_presensi', 800),
                 'mutu_presensi' => (int) config('foto.mutu_presensi', 72),
+                'target_presensi_kb' => (int) config('foto.target_presensi_kb', 100),
                 'sisi_bukti' => (int) config('foto.sisi_bukti', 1400),
                 'mutu_bukti' => (int) config('foto.mutu_bukti', 78),
                 'target_bukti_kb' => (int) config('foto.target_bukti_kb', 700),
@@ -120,7 +132,8 @@ class UjiCobaController extends Controller
         ]);
     }
 
-    // Menilai foto wajah terhadap sidik wajah referensi karyawan terpilih (Face Recognition) dan hasil tantangan Liveness Detection, memakai kelas yang sama seperti presensi sungguhan, lalu menerbitkan tantangan baru untuk percobaan berikutnya.
+    // Menilai foto kamera terhadap sidik wajah referensi karyawan terpilih (Face Recognition) dan hasil tantangan Liveness Detection, memakai aturan penerimaan yang sama seperti presensi sungguhan (VerifikasiPresensi), lalu menerbitkan tantangan baru untuk percobaan berikutnya.
+    // Presensi diterima selama Face Recognition dan Liveness Detection dapat diverifikasi (Terverifikasi atau Tidak Terverifikasi, Lolos atau Tidak Lolos), dan ditolak bila salah satunya Tidak Dapat Diverifikasi.
     public function wajah(Request $request): JsonResponse
     {
         $this->pastikanAktif();
@@ -133,15 +146,15 @@ class UjiCobaController extends Controller
 
         $karyawan = Karyawan::findOrFail($request->id_karyawan);
 
-        // Menilai wajah pada foto terhadap sidik wajah referensi karyawan.
-        [$statusWajah, $jarakWajah] = FaceRecognition::tentukan($karyawan->face_descriptor, $request->input('face_descriptor'), true);
-
-        // Menilai liveness memakai tantangan uji coba: tantangan presensi sungguhan di sesi disimpan sementara lalu dikembalikan agar presensi yang sedang dibuka di tab lain tidak terganggu.
+        // Menilai wajah dan liveness memakai tantangan uji coba: tantangan presensi sungguhan di sesi disimpan sementara lalu dikembalikan agar presensi yang sedang dibuka di tab lain tidak terganggu.
         // Kunci sesi liveness_tantangan harus sama dengan KUNCI_SESI pada App\Support\Liveness.
         $tantanganAsli = session()->get('liveness_tantangan');
         session()->put('liveness_tantangan', session()->pull('uji_coba_liveness'));
-        [$statusLiveness, $jenisTantangan] = Liveness::tentukan($request->input('liveness'), $request->input('face_descriptor'), true, 'kamera');
+        $penilaian = VerifikasiPresensi::periksa($karyawan->face_descriptor, $request->input('face_descriptor'), $request->input('liveness'), true, 'kamera');
         $tantanganAsli ? session()->put('liveness_tantangan', $tantanganAsli) : session()->forget('liveness_tantangan');
+
+        [$statusWajah, $jarakWajah] = $penilaian['wajah'];
+        [$statusLiveness, $jenisTantangan] = $penilaian['liveness'];
 
         return response()->json([
             'wajah' => [
@@ -157,8 +170,131 @@ class UjiCobaController extends Controller
                 'tantangan' => $jenisTantangan,
                 'label_tantangan' => Liveness::labelTantangan($jenisTantangan),
             ],
+            'diterima' => $penilaian['diterima'],
+            'wajib' => $penilaian['wajib'],
+            'pesan' => $this->pesanPenolakan($penilaian),
             'tantangan_baru' => $this->terbitkanTantangan(),
         ]);
+    }
+
+    // Menilai foto galeri terhadap sidik wajah referensi karyawan terpilih (Face Recognition) dan menghitung dHash foto untuk mendeteksi foto lama, memakai aturan penerimaan yang sama seperti presensi sungguhan (VerifikasiPresensi); liveness tidak dipakai pada foto galeri.
+    // Foto dibandingkan dengan dHash seluruh foto presensi masuk dan pulang karyawan tersebut serta foto yang sudah diuji pada sesi ini; jarak Hamming kurang dari atau sama dengan ImageHash::AMBANG_MIRIP dianggap foto lama dan presensi ditolak.
+    public function galeri(Request $request): JsonResponse
+    {
+        $this->pastikanAktif();
+
+        $request->validate([
+            'id_karyawan' => ['required', 'integer', 'exists:karyawan,id_karyawan'],
+            'face_descriptor' => ['nullable', 'string', 'max:20000'],
+            'foto' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
+        ]);
+
+        $karyawan = Karyawan::findOrFail($request->id_karyawan);
+
+        // Menghitung dHash foto dari berkas unggahan sebelum dibandingkan; bernilai null bila GD tidak aktif atau format tidak terbaca.
+        $hash = ImageHash::hitung($request->file('foto')->getRealPath() ?: '');
+
+        // Mencari foto pembanding terdekat dari riwayat presensi karyawan dan dari foto yang sudah diuji pada sesi ini.
+        $pembanding = $this->kumpulkanHashPembanding($karyawan);
+        $terdekat = null;
+        foreach ($pembanding as $item) {
+            $jarak = ImageHash::jarak($hash, $item['hash']);
+            if ($jarak !== null && ($terdekat === null || $jarak < $terdekat['jarak'])) {
+                $terdekat = ['jarak' => $jarak, 'sumber' => $item['sumber']];
+            }
+        }
+        $fotoLama = $terdekat !== null && $terdekat['jarak'] <= ImageHash::AMBANG_MIRIP;
+
+        // Menilai penerimaan presensi dengan foto galeri; izin galeri dianggap berlaku agar yang diuji adalah foto, sedangkan status izin sebenarnya dikirim sebagai informasi.
+        $penilaian = VerifikasiPresensi::periksa($karyawan->face_descriptor, $request->input('face_descriptor'), null, true, 'galeri', false, true, $fotoLama);
+        [$statusWajah, $jarakWajah] = $penilaian['wajah'];
+
+        // Menyimpan dHash foto ini ke sesi agar foto yang sama bila diuji lagi terdeteksi sebagai foto lama; tidak menyimpan apa pun ke database.
+        if ($hash !== null) {
+            $tersimpan = session()->get(self::KUNCI_SESI_HASH . '.' . $karyawan->id_karyawan, []);
+            $tersimpan[] = $hash;
+            session()->put(self::KUNCI_SESI_HASH . '.' . $karyawan->id_karyawan, array_slice($tersimpan, -self::MAKS_HASH_SESI));
+        }
+
+        return response()->json([
+            'wajah' => [
+                'status' => $statusWajah,
+                'label' => FaceRecognition::label($statusWajah),
+                'jarak' => $jarakWajah,
+                'ambang' => FaceRecognition::ambang(),
+            ],
+            'dhash' => [
+                'tersedia' => $hash !== null,
+                'hash_hex' => $hash === null ? null : $this->hashKeHex($hash),
+                'ambang' => ImageHash::AMBANG_MIRIP,
+                'jumlah_pembanding' => count($pembanding),
+                'jarak_terdekat' => $terdekat['jarak'] ?? null,
+                'sumber_terdekat' => $terdekat['sumber'] ?? null,
+                'foto_lama' => $fotoLama,
+            ],
+            'diterima' => $penilaian['diterima'],
+            'wajib' => $penilaian['wajib'],
+            'pesan' => $this->pesanPenolakan($penilaian),
+            'boleh_galeri' => $karyawan->bolehGaleri(),
+        ]);
+    }
+
+    // Menghapus dHash foto galeri uji coba yang tersimpan di sesi (seluruh karyawan) agar deteksi foto lama dapat dicoba dari awal.
+    public function galeriReset(): JsonResponse
+    {
+        $this->pastikanAktif();
+
+        $jumlah = collect(session()->get(self::KUNCI_SESI_HASH, []))->flatten()->count();
+        session()->forget(self::KUNCI_SESI_HASH);
+
+        return response()->json(['dihapus' => $jumlah]);
+    }
+
+    // Mengumpulkan dHash pembanding untuk seorang karyawan, yaitu foto presensi masuk dan pulang pada database serta foto yang sudah diuji pada sesi ini, masing-masing beserta keterangan sumbernya.
+    private function kumpulkanHashPembanding(Karyawan $karyawan): array
+    {
+        $hasil = [];
+
+        // Mengambil dHash foto presensi masuk dan pulang karyawan sebagai pembanding, sama seperti pemeriksaan foto lama pada presensi sungguhan.
+        $riwayat = Presensi::where('id_karyawan', $karyawan->id_karyawan)
+            ->where(function ($query) {
+                $query->whereNotNull('phash_foto_masuk')->orWhereNotNull('phash_foto_pulang');
+            })
+            ->get(['tanggal', 'phash_foto_masuk', 'phash_foto_pulang']);
+
+        foreach ($riwayat as $presensi) {
+            $tanggal = Carbon::parse($presensi->tanggal)->format('d/m/Y');
+            if ($presensi->phash_foto_masuk) {
+                $hasil[] = ['hash' => $presensi->phash_foto_masuk, 'sumber' => 'foto presensi masuk ' . $tanggal];
+            }
+            if ($presensi->phash_foto_pulang) {
+                $hasil[] = ['hash' => $presensi->phash_foto_pulang, 'sumber' => 'foto presensi pulang ' . $tanggal];
+            }
+        }
+
+        // Menambahkan dHash foto yang sudah diuji pada sesi ini agar pemakaian foto yang sama dapat dicoba tanpa presensi sungguhan.
+        foreach (session()->get(self::KUNCI_SESI_HASH . '.' . $karyawan->id_karyawan, []) as $hash) {
+            $hasil[] = ['hash' => $hash, 'sumber' => 'foto uji coba sebelumnya pada sesi ini'];
+        }
+
+        return $hasil;
+    }
+
+    // Mengubah dHash 64 karakter biner ('0' dan '1') menjadi 16 karakter heksadesimal agar ringkas ditampilkan.
+    private function hashKeHex(string $biner): string
+    {
+        return implode('', array_map(fn (string $empat) => dechex(bindec($empat)), str_split($biner, 4)));
+    }
+
+    // Menyusun pesan penolakan presensi untuk ditampilkan pada hasil uji, sama seperti pesan yang diterima karyawan; bernilai kosong bila presensi diterima.
+    // Bila VERIFIKASI_WAJIB dimatikan, presensi tidak diblokir sehingga pesan penolakan tidak dibuat oleh VerifikasiPresensi dan hasil uji hanya menandai "belum dapat diverifikasi".
+    private function pesanPenolakan(array $penilaian): string
+    {
+        if ($penilaian['diterima']) {
+            return '';
+        }
+
+        return $penilaian['pesan'] !== '' ? $penilaian['pesan'] : 'Hasil belum dapat diverifikasi; presensi tidak diblokir karena VERIFIKASI_WAJIB dimatikan.';
     }
 
     // Menilai Face Recognition pada gambar uji optimasi: sidik wajah dari gambar asli, hasil peramban, dan hasil server (dihitung di peramban) dinilai terhadap foto referensi karyawan terpilih memakai aturan yang sama seperti presensi sungguhan, lalu jarak antar versi dihitung.

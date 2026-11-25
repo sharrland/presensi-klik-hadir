@@ -3,7 +3,7 @@
 namespace App\Support;
 
 // Digunakan untuk menghitung "sidik jari visual" (perceptual hash gaya difference-hash atau dHash) dari sebuah gambar, untuk mendeteksi foto presensi yang mirip atau identik dengan foto sebelumnya milik karyawan yang sama (terutama pada opsi "Pilih dari Galeri").
-// Hash hanya menangkap pola terang-gelap gambar secara kasar, sehingga dua foto yang kebetulan mirip komposisinya (misalnya selfie di tempat dan pose yang sama setiap hari) dapat dianggap mirip walau foto baru; karena itu hasil deteksi hanya untuk menandai agar ditinjau admin, bukan untuk menolak presensi secara otomatis.
+// Hash hanya menangkap pola terang-gelap gambar secara kasar, sehingga dua foto yang kebetulan mirip komposisinya (misalnya selfie di tempat dan pose yang sama setiap hari) dapat dianggap mirip walau foto baru; hasil deteksi menandai foto agar ditinjau admin dan menolak presensi yang memakai foto galeri lama (lihat PresensiController::fotoGaleriPernahDipakai()), sedangkan foto kamera hanya ditandai.
 // dHash tahan terhadap kompresi ulang atau resize ringan, tetapi dapat tertipu oleh perubahan gambar yang signifikan (crop drastis, filter warna kuat, watermark besar).
 // Dihitung memakai PHP murni dengan ekstensi GD (bawaan PHP, tanpa composer require) karena lingkungan deployment (cPanel shared hosting) tidak selalu dapat menambah dependensi composer.
 class ImageHash
